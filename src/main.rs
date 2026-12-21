@@ -1,5 +1,7 @@
 use std::{
-    io::{self, Read, Write}, net::{TcpStream, ToSocketAddrs}, time::{Duration, Instant},
+    io::{self, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    time::{Duration, Instant},
 };
 
 fn main() {
@@ -26,7 +28,10 @@ fn main() {
     };
 
     match choice_num {
-        1 => jitter(),
+        1 => match jitter() {
+            Ok(value) => println!("Jitter: {:?}", value),
+            Err(error) => eprintln!("Jitter failed: {error}"),
+        },
         2 => match ping(None) {
             Ok(rtts) => println!("Ping results: {:?}", rtts),
             Err(error) => eprintln!("Ping failed: {error}"),
@@ -37,11 +42,22 @@ fn main() {
     };
 }
 
-fn jitter() {}
+fn jitter() -> Result<Duration, std::io::Error> {
+    let rtts = ping(10)?;
 
-fn ping(
-    attempts: impl Into<Option<u64>>,
-) -> Result<Vec<Duration>, std::io::Error> {
+    if rtts.len() < 2 {
+        return Ok(Duration::ZERO);
+    }
+
+    let mut total_diff = Duration::ZERO;
+    for pair in rtts.windows(2) {
+        total_diff += pair[0].abs_diff(pair[1]);
+    }
+
+    Ok(total_diff / (rtts.len() - 1) as u32)
+}
+
+fn ping(attempts: impl Into<Option<u64>>) -> Result<Vec<Duration>, std::io::Error> {
     let url = "gstatic.com:80";
     let attempts = attempts.into().unwrap_or(10);
 
@@ -54,7 +70,8 @@ fn ping(
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
 
-    let request = "GET /generate_204 HTTP/1.1\r\nHost: gstatic.com\r\nConnection: keep-alive\r\n\r\n";
+    let request =
+        "GET /generate_204 HTTP/1.1\r\nHost: gstatic.com\r\nConnection: keep-alive\r\n\r\n";
 
     let mut rtts = Vec::with_capacity(attempts as usize);
     let mut buffer = [0u8; 256];
