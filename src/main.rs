@@ -36,7 +36,10 @@ fn main() {
             Ok(rtts) => println!("Ping results: {:?}", rtts),
             Err(error) => eprintln!("Ping failed: {error}"),
         },
-        3 => download_throughput(),
+        3 => match download_throughput() {
+            Ok(mbps) => println!("Download throughput: {mbps:.2} Mbps"),
+            Err(error) => eprintln!("Download throughput failed: {error}"),
+        },
         4 => upload_throughput(),
         _ => eprintln!("Invalid choice."),
     };
@@ -90,6 +93,65 @@ fn ping(attempts: impl Into<Option<u64>>) -> Result<Vec<Duration>, std::io::Erro
     Ok(rtts)
 }
 
-fn download_throughput() {}
+fn download_throughput() -> Result<f64, std::io::Error> {
+    // download throughput = data transferred / elapsed time
+    // format = Mbps 
+    // formula used = (bytes_received * 8) / elapsed_seconds / 1_000_000
+
+    let url = "speed.cloudflare.com:80";
+
+    let socket_addr = url
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "DNS failed"))?;
+
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))?;
+
+
+
+
+
+    let request = "GET /__down?bytes=25000000 HTTP/1.1\r\n\
+                   Host: speed.cloudflare.com\r\n\
+                   Connection: close\r\n\r\n";
+    
+    stream.write_all(request.as_bytes())?;
+    let start = Instant::now();
+
+    let mut buffer = [0u8; 64 * 1024];
+    let mut header_done = false;
+    let mut header_buffer = Vec::new();
+    let mut bytes_received: usize = 0;
+
+    loop {
+        let n = stream.read(&mut buffer)?;
+        if n == 0 {
+            break; 
+        }
+
+        if !header_done {
+            header_buffer.extend_from_slice(&buffer[..n]);
+
+            if let Some(pos) = header_buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_done = true;
+                let body_start = pos + 4;
+                bytes_received += header_buffer.len() - body_start;
+                header_buffer.clear();
+            }
+        } else {
+            bytes_received += n;
+        }
+    }
+
+    let elapsed_seconds = start.elapsed().as_secs_f64();
+
+    if elapsed_seconds == 0.0 {
+        return Ok(0.0);
+    }
+
+    let mbps = (bytes_received as f64 * 8.0) / elapsed_seconds / 1_000_000.0;
+    Ok(mbps)
+
+}
 
 fn upload_throughput() {}
