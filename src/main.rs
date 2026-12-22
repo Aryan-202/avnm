@@ -1,3 +1,5 @@
+pub mod app;
+
 use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
