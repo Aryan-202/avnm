@@ -2,6 +2,7 @@ use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     time::{Duration, Instant},
+    vec,
 };
 
 fn main() {
@@ -40,7 +41,10 @@ fn main() {
             Ok(mbps) => println!("Download throughput: {mbps:.2} Mbps"),
             Err(error) => eprintln!("Download throughput failed: {error}"),
         },
-        4 => upload_throughput(),
+        4 => match upload_throughput() {
+            Ok(mbps) => println!("Upload throughput: {mbps:.2} Mbps"),
+            Err(error) => eprintln!("Upload throughput failed: {error}"),
+        },
         _ => eprintln!("Invalid choice."),
     };
 }
@@ -95,7 +99,7 @@ fn ping(attempts: impl Into<Option<u64>>) -> Result<Vec<Duration>, std::io::Erro
 
 fn download_throughput() -> Result<f64, std::io::Error> {
     // download throughput = data transferred / elapsed time
-    // format = Mbps 
+    // format = Mbps
     // formula used = (bytes_received * 8) / elapsed_seconds / 1_000_000
 
     let url = "speed.cloudflare.com:80";
@@ -107,14 +111,10 @@ fn download_throughput() -> Result<f64, std::io::Error> {
 
     let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))?;
 
-
-
-
-
     let request = "GET /__down?bytes=25000000 HTTP/1.1\r\n\
                    Host: speed.cloudflare.com\r\n\
                    Connection: close\r\n\r\n";
-    
+
     stream.write_all(request.as_bytes())?;
     let start = Instant::now();
 
@@ -126,7 +126,7 @@ fn download_throughput() -> Result<f64, std::io::Error> {
     loop {
         let n = stream.read(&mut buffer)?;
         if n == 0 {
-            break; 
+            break;
         }
 
         if !header_done {
@@ -151,7 +151,56 @@ fn download_throughput() -> Result<f64, std::io::Error> {
 
     let mbps = (bytes_received as f64 * 8.0) / elapsed_seconds / 1_000_000.0;
     Ok(mbps)
-
 }
 
-fn upload_throughput() {}
+fn upload_throughput() -> io::Result<f64> {
+    let url = "speed.cloudflare.com:80";
+    let payload_size: usize = 10_000_000; // 10 MB
+
+    let payload = vec![0u8; payload_size];
+
+    let socket_addr = url
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "DNS failed"))?;
+
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3))?;
+
+    let header = format!(
+        "POST /__up HTTP/1.1\r\n\
+         Host: speed.cloudflare.com\r\n\
+         Content-Length: {}\r\n\
+         Content-Type: application/octet-stream\r\n\
+         Connection: close\r\n\r\n",
+        payload_size
+    );
+
+    stream.write_all(header.as_bytes())?;
+    let start = Instant::now();
+
+    let mut bytes_sent: usize = 0;
+
+    for chunk in payload.chunks(64 * 1024) {
+        stream.write_all(chunk)?;
+        bytes_sent += chunk.len();
+    }
+
+    stream.flush()?;
+
+    let mut response = [0u8; 1024];
+    let n = stream.read(&mut response)?;
+
+    let elapsed_seconds = start.elapsed().as_secs_f64();
+
+    let status_line = String::from_utf8_lossy(&response[..n]);
+    if !status_line.starts_with("HTTP/1.1 200") {
+        return Err(io::Error::new(io::ErrorKind::Other, format!("Unexpected response: {}", status_line.lines().next().unwrap_or(""))));
+    }
+
+    if elapsed_seconds == 0.0 {
+        return Ok(0.0);
+    }
+    
+    let mbps = (bytes_sent as f64 * 8.0) / elapsed_seconds / 1_000_000.0;
+    Ok(mbps)
+}
