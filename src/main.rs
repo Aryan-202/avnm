@@ -194,13 +194,19 @@ fn upload_throughput() -> io::Result<f64> {
 
     let status_line = String::from_utf8_lossy(&response[..n]);
     if !status_line.starts_with("HTTP/1.1 200") {
-        return Err(io::Error::new(io::ErrorKind::Other, format!("Unexpected response: {}", status_line.lines().next().unwrap_or(""))));
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!(
+                "Unexpected response: {}",
+                status_line.lines().next().unwrap_or("")
+            ),
+        ));
     }
 
     if elapsed_seconds == 0.0 {
         return Ok(0.0);
     }
-    
+
     let mbps = (bytes_sent as f64 * 8.0) / elapsed_seconds / 1_000_000.0;
     Ok(mbps)
 }
