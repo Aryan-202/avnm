@@ -1,7 +1,11 @@
 [package]
-name = "speed_testing_module"
+name = "avnm"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
+description = "A fast CLI tool written in Rust for managing your network"
+license = "MIT"
+repository = "https://github.com/Aryan-202/rstnm"
+readme = "README.md"
 
 [dependencies]
 crossterm = "0.29.0"
