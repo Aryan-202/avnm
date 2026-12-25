@@ -1,4 +1,5 @@
 pub mod app;
+pub mod usage;
 
 use std::{
     io::{self, Read, Write},
