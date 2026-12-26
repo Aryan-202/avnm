@@ -20,6 +20,9 @@ pub struct Interface {
     pub name: String,
     pub state: OperationalState,
     pub kind: InterfaceKind,
+    
+    pub mac_address: Option<String>,
+    pub mtu: Option<u32>,
 }
 
 pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
@@ -36,9 +39,12 @@ pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
         let interface = interface?;
         let name = interface.file_name().to_string_lossy().into_owned();
         let kind = find_interface_kind(&interface);
+        let mac_address = find_mac_address(&interface);
+        let mtu = find_mtu(&interface);
+
         match find_operational_state(&interface) {
             Ok(state) =>  {
-                interface_array.push(Interface { name, state, kind });
+                interface_array.push(Interface { name, state, kind, mac_address, mtu });
             }
             Err(error) => {
                 eprintln!("Failed to read state: {error}");
@@ -75,4 +81,18 @@ fn find_interface_kind(interface: &DirEntry) -> InterfaceKind  {
         },
         Err(_) => InterfaceKind::Other
     }
+}
+
+fn find_mac_address(interface: &DirEntry) -> Option<String> {
+    let mac_addr_path = interface.path().join("address");
+    let mac_addr = fs::read_to_string(mac_addr_path);
+    mac_addr.ok()
+        .map(|s| s.trim().to_string())
+}
+
+fn find_mtu(interface: &DirEntry) -> Option<u32>{
+    let mtu_path = interface.path().join("mtu");
+    let mtu = fs::read_to_string(mtu_path);
+    mtu.ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
 }

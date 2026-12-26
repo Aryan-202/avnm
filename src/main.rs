@@ -57,7 +57,9 @@ fn main() {
             match network::list_interfaces() {
     Ok(interfaces) => {
         for interface in interfaces {
-            println!("{}: {:?}: {:?}", interface.name, interface.kind, interface.state);
+            let mac = interface.mac_address.as_deref().unwrap_or("N/A");
+            let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
+            println!("{}: {:?}: {:?} {} {}", interface.name, interface.kind, interface.state, mac, mtu);
         }
     }
     Err(error) => {
