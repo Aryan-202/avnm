@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 
 use crate::network::{InterfaceKind, OperationalState};
 
+pub mod backend;
 pub mod network;
 
 #[derive(Parser, Debug)]
@@ -83,7 +84,15 @@ fn main() {
                     };
                     println!(
                         "{} ({:?}) - {:?} | MAC: {} | MTU: {} | received: {} | transferred: {} | ipv4: {}, ipv6: {}",
-                        interface.name, interface.kind, interface.state, mac, mtu, rx_b, tx_b, ipv4, ipv6
+                        interface.name,
+                        interface.kind,
+                        interface.state,
+                        mac,
+                        mtu,
+                        rx_b,
+                        tx_b,
+                        ipv4,
+                        ipv6
                     );
                 }
             }
@@ -92,13 +101,13 @@ fn main() {
             }
         },
 
-        Commands::Status {
-            
-        } => match network::list_interfaces() {
+        Commands::Status {} => match network::list_interfaces() {
             Ok(interfaces) => {
                 let mut wifi = Vec::new();
                 for interface in interfaces {
-                    if interface.state == OperationalState::Up && interface.kind != InterfaceKind::Loopback {
+                    if interface.state == OperationalState::Up
+                        && interface.kind != InterfaceKind::Loopback
+                    {
                         wifi.push(interface);
                     }
                 }
@@ -110,7 +119,7 @@ fn main() {
                         let ipv4 = if interface.ipv4.is_empty() {
                             "N/A".to_string()
                         } else {
-                            interface.ipv4.join(", ")   
+                            interface.ipv4.join(", ")
                         };
 
                         let rx_b = interface.rx_bytes.map_or("N/A".to_string(), format_bytes);
@@ -126,6 +135,18 @@ fn main() {
                 eprintln!("Failed to tell current status: {error}")
             }
         },
+
+        Commands::Doctor {} => {
+            let tools = ["iw", "wpa_supplicant", "hostapd", "dnsmasq"];
+
+            for tool in tools {
+                if backend::command::command_exists(tool) {
+                    println!("[OK]      {tool}");
+                } else {
+                    println!("[MISSING] {tool}");
+                }
+            }
+        }
 
         _ => {
             println!("the command is not implemented yet")
