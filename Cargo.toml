@@ -4,9 +4,5 @@ version = "0.1.0"
 edition = "2021"
 description = "A fast CLI tool written in Rust for managing your network"
 license = "MIT"
-repository = "https://github.com/Aryan-202/rstnm"
+repository = "https://github.com/Aryan-202/avnm"
 readme = "README.md"
-
-[dependencies]
-crossterm = "0.29.0"
-ratatui = "0.30.2"
