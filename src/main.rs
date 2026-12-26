@@ -57,7 +57,7 @@ fn main() {
             match network::list_interfaces() {
     Ok(interfaces) => {
         for interface in interfaces {
-            println!("{}: {:?}", interface.name, interface.state);
+            println!("{}: {:?}: {:?}", interface.name, interface.kind, interface.state);
         }
     }
     Err(error) => {

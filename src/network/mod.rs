@@ -9,9 +9,17 @@ pub enum OperationalState {
 }
 
 #[derive(Debug)]
+pub enum InterfaceKind {
+    Wifi,
+    Ethernet,
+    Loopback,
+    Other,
+}
+#[derive(Debug)]
 pub struct Interface {
     pub name: String,
     pub state: OperationalState,
+    pub kind: InterfaceKind,
 }
 
 pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
@@ -27,9 +35,10 @@ pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
     for interface in interfaces {
         let interface = interface?;
         let name = interface.file_name().to_string_lossy().into_owned();
+        let kind = find_interface_kind(&interface);
         match find_operational_state(&interface) {
             Ok(state) =>  {
-                interface_array.push(Interface { name, state });
+                interface_array.push(Interface { name, state, kind });
             }
             Err(error) => {
                 eprintln!("Failed to read state: {error}");
@@ -51,4 +60,19 @@ fn find_operational_state(interface: &DirEntry) -> Result<OperationalState, io::
     };
 
     Ok(state)
+}
+
+fn find_interface_kind(interface: &DirEntry) -> InterfaceKind  {
+    if interface.path().join("wireless").exists() {
+        return InterfaceKind::Wifi;
+    } 
+
+    match fs::read_to_string(interface.path().join("type")) {
+        Ok(kind) => match kind.trim() {
+            "772" => InterfaceKind::Loopback,
+            "1" => InterfaceKind::Ethernet,
+            _ => InterfaceKind::Other
+        },
+        Err(_) => InterfaceKind::Other
+    }
 }
