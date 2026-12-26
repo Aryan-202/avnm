@@ -37,6 +37,23 @@ enum Commands {
     Doctor {},
 }
 
+fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.2} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.2} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -48,12 +65,8 @@ fn main() {
                 for interface in interfaces {
                     let mac = interface.mac_address.as_deref().unwrap_or("N/A");
                     let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
-                    let rx_b = interface.rx_bytes.map_or("N/A".to_string(), |v| {
-                        format!("{:.2} MiB", v as f64 / 1_048_576.0)
-                    });
-                    let tx_b = interface.tx_bytes.map_or("N/A".to_string(), |v| {
-                        format!("{:.2} MiB", v as f64 / 1_048_576.0)
-                    });
+                    let rx_b = interface.rx_bytes.map_or("N/A".to_string(), format_bytes);
+                    let tx_b = interface.tx_bytes.map_or("N/A".to_string(), format_bytes);
                     println!(
                         "{} ({:?}) - {:?} | MAC: {} | MTU: {} | received: {} | transferred: {}",
                         interface.name, interface.kind, interface.state, mac, mtu, rx_b, tx_b
