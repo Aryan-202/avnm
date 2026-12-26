@@ -4,7 +4,7 @@ use std::{
     net::IpAddr,
 };
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum OperationalState {
     Up,
     Down,
@@ -12,7 +12,7 @@ pub enum OperationalState {
     Unknown,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum InterfaceKind {
     Wifi,
     Ethernet,

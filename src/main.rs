@@ -1,5 +1,7 @@
 use clap::{Parser, Subcommand};
 
+use crate::network::{InterfaceKind, OperationalState};
+
 pub mod network;
 
 #[derive(Parser, Debug)]
@@ -87,6 +89,41 @@ fn main() {
             }
             Err(error) => {
                 eprintln!("Failed to list interfaces: {error}");
+            }
+        },
+
+        Commands::Status {
+            
+        } => match network::list_interfaces() {
+            Ok(interfaces) => {
+                let mut wifi = Vec::new();
+                for interface in interfaces {
+                    if interface.state == OperationalState::Up && interface.kind != InterfaceKind::Loopback {
+                        wifi.push(interface);
+                    }
+                }
+
+                if wifi.is_empty() {
+                    println!("You are offline")
+                } else {
+                    for interface in wifi {
+                        let ipv4 = if interface.ipv4.is_empty() {
+                            "N/A".to_string()
+                        } else {
+                            interface.ipv4.join(", ")   
+                        };
+
+                        let rx_b = interface.rx_bytes.map_or("N/A".to_string(), format_bytes);
+                        let tx_b = interface.tx_bytes.map_or("N/A".to_string(), format_bytes);
+
+                        println!("Connected: {} ({:?})", interface.name, interface.kind);
+                        println!("  IPv4: {ipv4}");
+                        println!("  Data: received: {rx_b} | transferred: {tx_b}");
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("Failed to tell current status: {error}")
             }
         },
 
