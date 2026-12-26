@@ -67,9 +67,21 @@ fn main() {
                     let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
                     let rx_b = interface.rx_bytes.map_or("N/A".to_string(), format_bytes);
                     let tx_b = interface.tx_bytes.map_or("N/A".to_string(), format_bytes);
+
+                    let ipv4 = if interface.ipv4.is_empty() {
+                        "N/A".to_string()
+                    } else {
+                        interface.ipv4.join(", ")
+                    };
+
+                    let ipv6 = if interface.ipv6.is_empty() {
+                        "N/A".to_string()
+                    } else {
+                        interface.ipv6.join(", ")
+                    };
                     println!(
-                        "{} ({:?}) - {:?} | MAC: {} | MTU: {} | received: {} | transferred: {}",
-                        interface.name, interface.kind, interface.state, mac, mtu, rx_b, tx_b
+                        "{} ({:?}) - {:?} | MAC: {} | MTU: {} | received: {} | transferred: {} | ipv4: {}, ipv6: {}",
+                        interface.name, interface.kind, interface.state, mac, mtu, rx_b, tx_b, ipv4, ipv6
                     );
                 }
             }
