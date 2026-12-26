@@ -139,6 +139,12 @@ fn main() {
         Commands::Doctor {} => {
             let tools = ["iw", "wpa_supplicant", "hostapd", "dnsmasq"];
 
+            match backend::linux::iw::check_ap_sta_support() {
+                Ok(true) => println!("[OK]      AP + STA (simultaneous Wi-Fi + Hotspot) supported"),
+                Ok(false) => println!("[WARN]    AP + STA not supported on this adapter"),
+                Err(error) => println!("[ERROR]   Failed to check AP + STA support: {error}"),
+            }
+
             for tool in tools {
                 if backend::command::command_exists(tool) {
                     println!("[OK]      {tool}");
