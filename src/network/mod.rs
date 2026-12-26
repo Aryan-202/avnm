@@ -23,6 +23,9 @@ pub struct Interface {
     
     pub mac_address: Option<String>,
     pub mtu: Option<u32>,
+
+    pub rx_bytes: Option<u64>,
+    pub tx_bytes: Option<u64>,
 }
 
 pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
@@ -41,10 +44,12 @@ pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
         let kind = find_interface_kind(&interface);
         let mac_address = find_mac_address(&interface);
         let mtu = find_mtu(&interface);
+        let rx_bytes = read_stats(&interface, "rx_bytes");
+        let tx_bytes = read_stats(&interface, "tx_bytes");
 
         match find_operational_state(&interface) {
             Ok(state) =>  {
-                interface_array.push(Interface { name, state, kind, mac_address, mtu });
+                interface_array.push(Interface { name, state, kind, mac_address, mtu, rx_bytes, tx_bytes });
             }
             Err(error) => {
                 eprintln!("Failed to read state: {error}");
@@ -95,4 +100,12 @@ fn find_mtu(interface: &DirEntry) -> Option<u32>{
     let mtu = fs::read_to_string(mtu_path);
     mtu.ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
+}
+
+fn read_stats(interface: &DirEntry, stat_name: &str) -> Option<u64> {
+    let path = interface.path().join("statistics").join(stat_name);
+
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }
