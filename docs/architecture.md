@@ -1,6 +1,6 @@
 # avnm Architecture
 
-This document tracks the overall design, folder structure, and build roadmap for **avnm** (Aryan Vishwakarma Network Manager).
+This document tracks the overall design, planned commands, folder structure, and build roadmap for **avnm** (Aryan Vishwakarma Network Manager).
 
 ---
 
@@ -15,6 +15,46 @@ This document tracks the overall design, folder structure, and build roadmap for
 5. **TUI (`tui/`)** — Future terminal UI built on top of the exact same `lib.rs` core.
 
 Putting all core logic in `src/lib.rs` keeps `src/main.rs` tiny and allows both the CLI and future TUI (plus tests/examples) to share the same code.
+
+---
+
+## Planned CLI Commands
+
+### Network Status & Devices
+```bash
+avnm status                         # Show current network & connection status
+avnm device list                    # List available network interfaces
+```
+
+### Wi-Fi
+```bash
+avnm wifi scan                      # Scan for nearby Wi-Fi networks
+avnm wifi connect "SSID"            # Connect to a Wi-Fi network
+avnm wifi disconnect                # Disconnect from the active Wi-Fi network
+avnm wifi saved                     # List saved Wi-Fi profiles
+avnm wifi forget "SSID"             # Remove a saved Wi-Fi profile
+```
+
+### Hotspot
+```bash
+avnm hotspot start                  # Start hotspot using default config
+avnm hotspot start --ssid "Aryan-Hotspot"  # Start hotspot with a custom SSID
+avnm hotspot stop                   # Stop the active hotspot
+avnm hotspot status                 # Check hotspot status & active clients
+```
+
+### Data Usage
+```bash
+avnm usage                          # Show overall data usage summary
+avnm usage --today                  # Show today's data usage
+avnm usage --month                  # Show this month's data usage
+```
+
+### System Diagnostics
+```bash
+avnm doctor                         # Run health checks (tools, permissions, AP+STA support)
+avnm backend                        # Show the active/detected Linux network backend
+```
 
 ---
 
@@ -134,3 +174,42 @@ avnm/
 │   └── roadmap.md
 └── examples/
     └── basic_connection.rs
+```
+
+---
+
+## Phased Build Plan
+
+### Phase 1: MVP CLI (Start Here)
+Goal: A working, modular binary with nested `clap` subcommands (`wifi`, `device`, `hotspot`, `usage`, `status`, `doctor`, `backend`).
+- [ ] `src/main.rs` and `src/lib.rs`
+- [ ] `src/core/error.rs` — basic error enum
+- [ ] `src/cli/args.rs` — `clap` derive structs matching the planned CLI commands
+- [ ] `src/backend/command.rs` — helper to run Linux commands and capture stdout/stderr
+- [ ] `src/backend/linux/network_manager.rs` — run `nmcli` for `status`, `device list`, and `wifi scan/connect`
+- [ ] `src/wifi/access_point.rs` & `src/wifi/scanner.rs` — parse raw output into structs
+
+### Phase 2: Better UX & Network Info
+Goal: Make daily Wi-Fi usage dead simple.
+- [ ] `src/cli/output.rs` — clean table formatting and signal bars
+- [ ] `src/cli/interactive.rs` — password prompt when not passed via flag
+- [ ] `src/network/status.rs` & `interface.rs` — show active connection, IP, DNS, gateway
+- [ ] `src/wifi/profiles.rs` — implement `wifi saved`, `wifi disconnect`, and `wifi forget`
+- [ ] `src/backend/detection.rs` — power `avnm backend` and `avnm doctor`
+
+### Phase 3: Hotspot & AP + STA
+Goal: Check hardware limits and run a hotspot alongside Wi-Fi where supported.
+- [ ] `src/backend/linux/iw.rs` — parse `iw dev` and `iw phy <phy> info`
+- [ ] `src/hotspot/compatibility.rs` — detect AP + STA support and channel constraints (e.g., single-channel `#channels <= 1` limits)
+- [ ] `src/hotspot/manager.rs` & `sharing.rs` — implement `hotspot start/stop/status` and handle NAT/forwarding
+
+### Phase 4: Data Usage Tracking
+Goal: Track per-interface and per-app data usage.
+- [ ] `src/backend/linux/procfs.rs` — read interface byte counters from `/proc/net/dev`
+- [ ] `src/usage/monitor.rs` & `statistics.rs` — power `usage`, `usage --today`, and `usage --month`
+- [ ] `src/usage/storage.rs` — persist history (start with JSON/TOML before considering SQLite)
+
+### Phase 5: TUI
+Goal: Full interactive terminal interface using `ratatui` and `crossterm`.
+- [ ] `src/tui/app.rs`, `event.rs`, `ui.rs`, `theme.rs`
+- [ ] Screens: `dashboard`, `wifi`, `hotspot`, `devices`, `usage`
