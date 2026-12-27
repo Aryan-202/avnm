@@ -1,3 +1,9 @@
+//! Command dispatch and handler implementations for the `avnm` CLI.
+//!
+//! Exports [`crate::cli::commands::run`] for executing parsed [`crate::cli::args::Commands`]
+//! variants and [`crate::cli::commands::handle_dashboard`] for launching the default tabbed TUI
+//! dashboard.
+
 use crate::{
     backend,
     cli::{
@@ -8,6 +14,16 @@ use crate::{
     storage,
 };
 
+/// Dispatches a parsed [`Commands`] variant to its corresponding handler function.
+///
+/// # Arguments
+///
+/// * `command` - Parsed CLI subcommand to execute.
+///
+/// # Side Effects
+///
+/// Delegates to handlers that may inspect sysfs, spawn external commands, read or write
+/// configuration and usage files, prompt on stdin/stdout, or open a TUI.
 pub fn run(command: Commands) {
     match command {
         Commands::Device {
@@ -67,6 +83,13 @@ pub fn run(command: Commands) {
     }
 }
 
+/// Lists all network interfaces and prompts the user to save a default Wi-Fi interface.
+///
+/// # Side Effects
+///
+/// Reads `/sys/class/net` via [`network::list_interfaces`], prints interface details to stdout,
+/// prompts interactively if multiple Wi-Fi interfaces exist, and writes the selected interface to
+/// `settings.toml`.
 fn handle_device_list() {
     let interfaces = match network::list_interfaces() {
         Ok(list) => list,
@@ -113,6 +136,12 @@ fn handle_device_list() {
     }
 }
 
+/// Scans for Wi-Fi networks on the resolved wireless interface and prints results.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface (potentially prompting and saving settings), runs
+/// [`backend::linux::nm::live_wifi_scan`], and prints scan results or errors to stdout/stderr.
 fn handle_wifi_scan() {
     let Some(iface) = resolve_wifi_interface() else {
         return;
@@ -134,6 +163,14 @@ fn handle_wifi_scan() {
     }
 }
 
+/// Prints active non-loopback network interfaces with their IPv4 addresses and byte counters.
+///
+/// Displays `"You are offline"` when no non-loopback interface reports [`OperationalState::Up`].
+///
+/// # Side Effects
+///
+/// Reads interface state via [`network::list_interfaces`] and writes status output to stdout or
+/// errors to stderr.
 fn handle_status() {
     let interfaces = match network::list_interfaces() {
         Ok(list) => list,
@@ -168,6 +205,15 @@ fn handle_status() {
     }
 }
 
+/// Runs environment health checks for AP+STA capability, external tools, and the usage service.
+///
+/// Checks `iw` AP+STA support, tests availability of `nethogs`, `nmcli`, `iw`, `wpa_supplicant`,
+/// `hostapd`, and `dnsmasq` via [`backend::command::command_exists`], and reports whether
+/// `avnm-usage.service` is active via [`crate::usage::daemon::is_service_active`].
+///
+/// # Side Effects
+///
+/// Spawns external commands (`iw`, `which`, `systemctl`) and prints results to stdout.
 fn handle_doctor() {
     let tools = [
         "nethogs",
@@ -201,6 +247,21 @@ fn handle_doctor() {
     }
 }
 
+/// Resolves the Wi-Fi interface to use, loading the saved preference or prompting the user.
+///
+/// Lists wireless interfaces via [`network::list_interfaces`]. If a saved preference exists in
+/// `settings.toml` and is currently present, it is returned directly. Otherwise, prompts the user
+/// via [`interactive::prompt_user_to_select_default_wifi_interface`] and persists the selection.
+///
+/// # Returns
+///
+/// `Some(interface_name)` when a valid Wi-Fi interface is resolved, or `None` if listing fails,
+/// no Wi-Fi interfaces exist, or selection is empty/fails.
+///
+/// # Side Effects
+///
+/// Reads `/sys/class/net`, loads and potentially updates `settings.toml`, may prompt the user on
+/// the terminal, and prints warnings or errors to stderr.
 fn resolve_wifi_interface() -> Option<String> {
     let interfaces = match network::list_interfaces() {
         Ok(list) => list,
@@ -245,6 +306,16 @@ fn resolve_wifi_interface() -> Option<String> {
     Some(chosen)
 }
 
+/// Connects to a Wi-Fi network by SSID, trying any matching saved profile before prompting.
+///
+/// # Arguments
+///
+/// * `ssid` - Target Wi-Fi SSID or saved NetworkManager profile name.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface, queries saved profiles, may prompt for a password, invokes
+/// `nmcli` to connect, and prints status or error messages to stdout/stderr.
 fn handle_wifi_connect(ssid: &str) {
     let Some(iface) = resolve_wifi_interface() else {
         return;
@@ -281,6 +352,12 @@ fn handle_wifi_connect(ssid: &str) {
     }
 }
 
+/// Disconnects the resolved Wi-Fi interface via NetworkManager.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface, invokes [`backend::linux::nm::disconnect`], and writes status
+/// output to stdout or errors to stderr.
 fn handle_wifi_disconnect() {
     let Some(iface) = resolve_wifi_interface() else {
         return;
@@ -293,6 +370,12 @@ fn handle_wifi_disconnect() {
     }
 }
 
+/// Opens the live Wi-Fi picker TUI and connects to the selected SSID if one is chosen.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface, enters the [`crate::tui::wifi_picker::pick_wifi_live`] TUI, and
+/// invokes [`handle_wifi_connect`] if the user selects a network.
 fn handle_wifi_scan_and_connect() {
     let Some(iface) = resolve_wifi_interface() else {
         return;
@@ -305,6 +388,11 @@ fn handle_wifi_scan_and_connect() {
     }
 }
 
+/// Lists saved NetworkManager Wi-Fi profiles on stdout.
+///
+/// # Side Effects
+///
+/// Calls [`backend::linux::nm::list_saved_wifi`] and writes results or errors to stdout/stderr.
 fn handle_wifi_saved() {
     match backend::linux::nm::list_saved_wifi() {
         Ok(profiles) if profiles.is_empty() => {
@@ -320,6 +408,15 @@ fn handle_wifi_saved() {
     }
 }
 
+/// Deletes a saved NetworkManager Wi-Fi profile by name.
+///
+/// # Arguments
+///
+/// * `ssid` - Connection profile name to remove.
+///
+/// # Side Effects
+///
+/// Calls [`backend::linux::nm::forget_wifi`] and prints confirmation or errors to stdout/stderr.
 fn handle_wifi_forget(ssid: &str) {
     match backend::linux::nm::forget_wifi(ssid) {
         Ok(()) => println!("Forgot saved Wi-Fi profile '{ssid}'."),
@@ -327,6 +424,20 @@ fn handle_wifi_forget(ssid: &str) {
     }
 }
 
+/// Starts a Wi-Fi hotspot on the resolved wireless interface.
+///
+/// Prompts for a password if `password` is `None`, and aborts with an error message if the
+/// password is shorter than 8 bytes.
+///
+/// # Arguments
+///
+/// * `ssid` - SSID broadcast by the hotspot.
+/// * `password` - Optional password supplied on the command line.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface, may prompt for a password, invokes
+/// [`backend::linux::nm::start_hotspot`], and prints status or error messages.
 fn handle_hotspot_start(ssid: &str, password: Option<String>) {
     let Some(iface) = resolve_wifi_interface() else {
         return;
@@ -355,6 +466,11 @@ fn handle_hotspot_start(ssid: &str, password: Option<String>) {
     }
 }
 
+/// Stops the active `"Hotspot"` NetworkManager connection.
+///
+/// # Side Effects
+///
+/// Calls [`backend::linux::nm::stop_hotspot`] and writes status or errors to stdout/stderr.
 fn handle_hotspot_stop() {
     match backend::linux::nm::stop_hotspot() {
         Ok(()) => println!("Hotspot stopped."),
@@ -362,6 +478,11 @@ fn handle_hotspot_stop() {
     }
 }
 
+/// Reports whether the `"Hotspot"` NetworkManager connection is active.
+///
+/// # Side Effects
+///
+/// Calls [`backend::linux::nm::hotspot_status`] and writes status or errors to stdout/stderr.
 fn handle_hotspot_status() {
     match backend::linux::nm::hotspot_status() {
         Ok(Some(device)) => {
@@ -372,6 +493,26 @@ fn handle_hotspot_status() {
     }
 }
 
+/// Handles the `usage` subcommand modes for service management, daemon, summaries, and TUIs.
+///
+/// Flags are evaluated in order: `uninstall_service`, `daemon`, `install_service`, `month`, and
+/// `today`. When none are set, launches the live usage dashboard TUI. In `daemon` mode, the
+/// `AVNM_INTERFACE` environment variable is checked before falling back to
+/// [`resolve_wifi_interface`].
+///
+/// # Arguments
+///
+/// * `today` - Print today's recorded total usage and return.
+/// * `month` - Open the monthly per-app bar chart TUI.
+/// * `daemon` - Run the background per-app usage collector loop.
+/// * `install_service` - Install and start `avnm-usage.service`.
+/// * `uninstall_service` - Stop, disable, and delete `avnm-usage.service`.
+///
+/// # Side Effects
+///
+/// Depending on the selected flag, reads environment variables, manages systemd units, runs the
+/// `nethogs` collector daemon, updates `/var/lib/avnm/usage.toml`, writes to stdout/stderr, or
+/// launches a TUI.
 fn handle_usage(
     today: bool,
     month: bool,
@@ -446,6 +587,15 @@ fn handle_usage(
     }
 }
 
+/// Launches the default tabbed TUI dashboard on the resolved Wi-Fi interface.
+///
+/// If the user selects a Wi-Fi network inside the dashboard, invokes `handle_wifi_connect`
+/// after the dashboard exits and restores the terminal.
+///
+/// # Side Effects
+///
+/// Resolves the Wi-Fi interface, runs [`crate::tui::dashboard::run_dashboard`], and may connect
+/// to a Wi-Fi network or print errors to stderr.
 pub fn handle_dashboard() {
     let Some(iface) = resolve_wifi_interface() else {
         return;

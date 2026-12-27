@@ -1,3 +1,7 @@
+//! Standalone TUI displaying live download/upload sparklines and per-application traffic.
+//!
+//! Exports [`crate::tui::usage_dashboard::run_usage_dashboard`].
+
 use std::{
     collections::VecDeque,
     io,
@@ -25,8 +29,33 @@ use crate::{
     network,
 };
 
+/// Number of speed samples retained for download and upload sparklines.
 const HISTORY_LEN: usize = 60;
 
+/// Runs a full-screen live bandwidth dashboard for the specified network interface.
+///
+/// When `nethogs` is available on `PATH`, spawns a background thread calling
+/// [`nethogs::stream_per_app_usage`] to populate the per-application table. On each loop iteration
+/// (polling for keyboard input for up to 1 second), reads interface counters to update download
+/// and upload speed sparklines. Exits when `q` or `Esc` is pressed.
+///
+/// # Arguments
+///
+/// * `interface` - Name of the network interface to monitor.
+///
+/// # Returns
+///
+/// `Ok(())` after restoring the terminal on exit.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if entering/leaving raw mode, manipulating the alternate screen,
+/// drawing frames, polling/reading terminal events, or showing the cursor fails.
+///
+/// # Side Effects
+///
+/// May spawn a background thread running `nethogs`, reads `/sys/class/net` via
+/// `read_iface_bytes`, and switches the terminal into raw mode and alternate screen until exit.
 pub fn run_usage_dashboard(interface: &str) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<Vec<AppUsage>>();
     let iface = interface.to_string();
@@ -178,6 +207,20 @@ pub fn run_usage_dashboard(interface: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads cumulative `(rx_bytes, tx_bytes)` counters for a named interface.
+///
+/// # Arguments
+///
+/// * `interface` - Interface name to look up.
+///
+/// # Returns
+///
+/// `(rx_bytes, tx_bytes)` defaulting missing counters, absent interfaces, or listing failures to
+/// `0`.
+///
+/// # Side Effects
+///
+/// Queries `/sys/class/net` via [`network::list_interfaces`].
 fn read_iface_bytes(interface: &str) -> (u64, u64) {
     network::list_interfaces()
         .ok()

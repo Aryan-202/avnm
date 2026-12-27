@@ -1,3 +1,7 @@
+//! Standalone TUI displaying a horizontal bar chart of monthly per-application data usage.
+//!
+//! Exports [`crate::tui::monthly_usage::show_monthly_apps_tui`].
+
 use std::{io, time::Duration};
 
 use chrono::Local;
@@ -17,6 +21,26 @@ use ratatui::{
 
 use crate::{cli::output, storage::usage};
 
+/// Opens a full-screen TUI chart showing up to 12 top applications for the current month.
+///
+/// Loads [`usage::UsageHistory`] once at startup, extracts entries for the current local month
+/// (`YYYY-MM`), sorts them descending by `rx_bytes + tx_bytes`, and renders a horizontal bar
+/// chart (or an informational notice when no data is recorded). Exits when `q` or `Esc` is
+/// pressed.
+///
+/// # Returns
+///
+/// `Ok(())` after restoring the terminal on exit.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if entering/leaving raw mode, manipulating the alternate screen,
+/// drawing frames, polling/reading terminal events, or showing the cursor fails.
+///
+/// # Side Effects
+///
+/// Reads `/var/lib/avnm/usage.toml` and switches the terminal into raw mode and alternate screen
+/// until exit.
 pub fn show_monthly_apps_tui() -> io::Result<()> {
     let month_key = Local::now().format("%Y-%m").to_string();
     let history = usage::load_usage();

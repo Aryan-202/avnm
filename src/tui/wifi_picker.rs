@@ -1,3 +1,7 @@
+//! Standalone TUI for live Wi-Fi scanning and network selection.
+//!
+//! Exports [`crate::tui::wifi_picker::pick_wifi_live`].
+
 use std::{
     io,
     sync::mpsc,
@@ -20,6 +24,31 @@ use ratatui::{
 
 use crate::backend::linux::nm::{self, ScannedNetwork};
 
+/// Launches a live-refreshing Wi-Fi network picker TUI and returns the chosen SSID.
+///
+/// Spawns a background thread that calls [`nm::live_wifi_scan`] every 3 seconds until the receiver
+/// is dropped. Preserves the highlighted selection on the same SSID across refreshes when it
+/// remains visible. Key bindings: `Up`/`k` and `Down`/`j` move selection; `Enter` confirms the
+/// highlighted SSID; `q`/`Esc` cancels.
+///
+/// # Arguments
+///
+/// * `interface` - Wireless interface name passed to [`nm::live_wifi_scan`].
+///
+/// # Returns
+///
+/// `Ok(Some(ssid))` when the user presses `Enter` on a network, or `Ok(None)` when the user
+/// cancels with `q` or `Esc`.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if entering/leaving raw mode, manipulating the alternate screen,
+/// drawing frames, polling/reading terminal events, or showing the cursor fails.
+///
+/// # Side Effects
+///
+/// Spawns a background thread invoking `nmcli` and switches the terminal into raw mode and
+/// alternate screen until exit.
 pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
     // Channel for background scan results
     let (tx, rx) = mpsc::channel::<Result<Vec<ScannedNetwork>, String>>();

@@ -1,3 +1,9 @@
+//! Daily, monthly, and total network data usage aggregation and background daemon management.
+//!
+//! Exports [`crate::usage::daemon`], [`crate::usage::UsageSummary`], and
+//! [`crate::usage::record_and_summarize`].
+
+/// Background `nethogs` usage collector and systemd service installation helpers.
 pub mod daemon;
 
 use chrono::Local;
@@ -7,12 +13,36 @@ use crate::{
     storage::usage::{self, ByteCounters, UsageHistory},
 };
 
+/// Aggregated received and transmitted byte totals across three time windows.
 pub struct UsageSummary {
+    /// Totals recorded for the current local date (`YYYY-MM-DD`).
     pub today: ByteCounters,
+    /// Totals summed across all dates matching the current local month (`YYYY-MM`).
     pub month: ByteCounters,
+    /// Totals summed across all dates stored in [`UsageHistory::daily`].
     pub total: ByteCounters,
 }
 
+/// Updates persisted daily interface byte usage from current interface counters and summarizes it.
+///
+/// Loads [`UsageHistory`], skips loopback interfaces ([`InterfaceKind::Loopback`]), computes byte
+/// deltas against [`UsageHistory::last_snapshot`] (treating the current counter as the delta when
+/// no previous snapshot exists or when a counter has reset below its previous value), accumulates
+/// deltas into today's entry in [`UsageHistory::daily`], updates `last_snapshot`, and writes the
+/// updated history back to disk. Save errors are logged to stderr rather than returned.
+///
+/// # Arguments
+///
+/// * `interfaces` - Current interface snapshots to incorporate into usage history.
+///
+/// # Returns
+///
+/// A [`UsageSummary`] covering today, the current month, and all recorded history.
+///
+/// # Side Effects
+///
+/// Reads and writes `/var/lib/avnm/usage.toml` via [`usage::load_usage`] and [`usage::save_usage`],
+/// and logs save failures to stderr.
 pub fn record_and_summarize(interfaces: &[Interface]) -> UsageSummary {
     let mut history = usage::load_usage();
     let today_key = Local::now().format("%Y-%m-%d").to_string();
@@ -64,6 +94,17 @@ pub fn record_and_summarize(interfaces: &[Interface]) -> UsageSummary {
     summarize(&history, &today_key, &month_prefix)
 }
 
+/// Sums daily usage counters into today, current month, and all-time totals.
+///
+/// # Arguments
+///
+/// * `history` - Loaded usage history whose [`UsageHistory::daily`] map is summed.
+/// * `today_key` - Date string formatted as `YYYY-MM-DD`.
+/// * `month_prefix` - Month prefix formatted as `YYYY-MM`.
+///
+/// # Returns
+///
+/// A [`UsageSummary`] containing the summed counters for each period.
 fn summarize(history: &UsageHistory, today_key: &str, month_prefix: &str) -> UsageSummary {
     let mut today = ByteCounters::default();
     let mut month = ByteCounters::default();

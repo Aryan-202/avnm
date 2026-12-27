@@ -1,7 +1,29 @@
+//! Wrapper around the Linux `iw` utility for wireless capability checks and scanning.
+//!
+//! Exports [`crate::backend::linux::iw::check_ap_sta_support`] and
+//! [`crate::backend::linux::iw::scan_wifi`].
+
 use std::io;
 
 use crate::{backend::command::run_command, wifi::AccessPoint};
 
+/// Checks whether the wireless hardware supports simultaneous AP and managed (station) modes.
+///
+/// Inspects the `valid interface combinations:` section of `iw phy` output and stops scanning
+/// when the next unindented section header is encountered.
+///
+/// # Returns
+///
+/// `Ok(true)` if a line inside `valid interface combinations:` contains both `managed` and `AP`,
+/// or `Ok(false)` otherwise.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if executing `iw phy` fails or exits with a non-zero status code.
+///
+/// # Side Effects
+///
+/// Spawns the external `iw phy` command via [`run_command`].
 pub fn check_ap_sta_support() -> Result<bool, io::Error> {
     let output = run_command("iw", &["phy"])?;
     let mut in_combinations  = false;
@@ -29,6 +51,28 @@ pub fn check_ap_sta_support() -> Result<bool, io::Error> {
     Ok(false)
 }
 
+/// Scans for nearby Wi-Fi access points on the given wireless interface using `iw`.
+///
+/// Parses `BSS `, `freq:`, `signal:`, and `SSID:` lines from `iw dev <interface> scan`. Missing
+/// or empty SSIDs are stored as `"<hidden>"`. Unparseable or absent frequency and signal values
+/// remain `None`. Any parenthesized suffix after the BSSID on `BSS ` lines is stripped.
+///
+/// # Arguments
+///
+/// * `interface` - Name of the wireless network interface to scan.
+///
+/// # Returns
+///
+/// A vector of discovered [`AccessPoint`] entries in scan output order.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if executing `iw dev <interface> scan` fails or exits with a
+/// non-zero status code.
+///
+/// # Side Effects
+///
+/// Spawns the external `iw dev <interface> scan` command via [`run_command`].
 pub fn scan_wifi(interface: &str) -> Result<Vec<AccessPoint>, io::Error> {
     let output = run_command("iw", &["dev", interface, "scan"])?;
     let mut networks: Vec<AccessPoint> = Vec::new();

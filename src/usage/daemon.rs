@@ -1,3 +1,10 @@
+//! Background per-application usage collector daemon and systemd service helpers.
+//!
+//! Exports [`crate::usage::daemon::run_collector`],
+//! [`crate::usage::daemon::install_systemd_service`],
+//! [`crate::usage::daemon::uninstall_systemd_service`], and
+//! [`crate::usage::daemon::is_service_active`].
+
 use std::{
     fs,
     io::{self, BufRead, BufReader},
@@ -13,9 +20,32 @@ use chrono::Local;
 
 use crate::{backend::command::run_command, storage::usage};
 
+/// Filesystem path of the installed systemd unit file.
 const SERVICE_PATH: &str = "/etc/systemd/system/avnm-usage.service";
+/// systemd unit name used for installing, removing, and querying the collector service.
 const SERVICE_NAME: &str = "avnm-usage.service";
 
+/// Runs the background per-application usage collector until terminated by signal or EOF.
+///
+/// Registers a `ctrlc` handler to clear the running flag on `SIGINT`/`SIGTERM` and spawns
+/// `nethogs -t -d 5 <interface>`. For each line with at least three whitespace-separated columns
+/// and at least one non-zero rate, derives the application name from the third-to-last
+/// `/`-separated segment (or the raw process column when fewer than three segments exist), and
+/// adds `(rate_kbps * 1024.0 * 5.0) as u64` bytes to the current local month (`YYYY-MM`) entry in
+/// [`usage::UsageHistory::monthly_apps`]. Flushes to disk every 6 `Refreshing:` markers and once
+/// more after killing the child process on shutdown.
+///
+/// Returns early with an error message on stderr if spawning `nethogs` fails, or silently if
+/// stdout cannot be captured.
+///
+/// # Arguments
+///
+/// * `interface` - Name of the network interface passed to `nethogs`.
+///
+/// # Side Effects
+///
+/// Installs a global `ctrlc` signal handler, spawns and kills `nethogs`, reads and periodically
+/// writes `/var/lib/avnm/usage.toml`, and logs errors to stderr.
 pub fn run_collector(interface: &str) {
     let interval_secs: f64 = 5.0;
     let running = Arc::new(AtomicBool::new(true));
@@ -101,6 +131,29 @@ pub fn run_collector(interface: &str) {
     }
 }
 
+/// Writes, reloads, enables, and starts the `avnm-usage.service` systemd unit.
+///
+/// Points `ExecStart` at the current executable path invoked with `usage --daemon` and sets
+/// `AVNM_INTERFACE` to `interface`.
+///
+/// # Arguments
+///
+/// * `interface` - Network interface name written to `Environment=AVNM_INTERFACE=...`.
+///
+/// # Returns
+///
+/// `Ok(())` once the unit file is written, systemd is reloaded, and the service is enabled and
+/// started.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if resolving the current executable path fails, writing
+/// `SERVICE_PATH` fails, or running `systemctl daemon-reload` / `systemctl enable --now` fails.
+///
+/// # Side Effects
+///
+/// Writes `/etc/systemd/system/avnm-usage.service` and runs `systemctl` commands to reload,
+/// enable, and start the service.
 pub fn install_systemd_service(interface: &str) -> io::Result<()> {
     let exe_path = std::env::current_exe()?;
     let service_content = format!(
@@ -126,6 +179,22 @@ pub fn install_systemd_service(interface: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Disables, stops, and removes the `avnm-usage.service` systemd unit.
+///
+/// Ignores errors returned by `systemctl disable --now`, removes `SERVICE_PATH` if it exists,
+/// and runs `systemctl daemon-reload`.
+///
+/// # Returns
+///
+/// `Ok(())` once removal and systemd reload succeed.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if deleting `SERVICE_PATH` fails or `systemctl daemon-reload` fails.
+///
+/// # Side Effects
+///
+/// Runs `systemctl` commands and deletes `/etc/systemd/system/avnm-usage.service` if present.
 pub fn uninstall_systemd_service() -> io::Result<()> {
     // Stop and disable if present (ignore errors if already stopped/disabled)
     let _ = run_command("systemctl", &["disable", "--now", SERVICE_NAME]);
@@ -138,6 +207,16 @@ pub fn uninstall_systemd_service() -> io::Result<()> {
     Ok(())
 }
 
+/// Checks whether `avnm-usage.service` is currently active according to `systemctl`.
+///
+/// # Returns
+///
+/// `true` if `systemctl is-active --quiet avnm-usage.service` exits with a zero status code, or
+/// `false` otherwise or if spawning `systemctl` fails.
+///
+/// # Side Effects
+///
+/// Spawns the external `systemctl` command.
 pub fn is_service_active() -> bool {
     Command::new("systemctl")
         .args(["is-active", "--quiet", SERVICE_NAME])

@@ -1,3 +1,7 @@
+//! Tabbed terminal dashboard combining status, Wi-Fi, live usage, and monthly usage views.
+//!
+//! Exports [`crate::tui::dashboard::DashboardAction`] and [`crate::tui::dashboard::run_dashboard`].
+
 use std::{
     collections::VecDeque,
     io,
@@ -36,17 +40,24 @@ use crate::{
     storage::usage,
 };
 
+/// Number of one-second samples retained for live download and upload sparklines.
 const HISTORY_LEN: usize = 60;
 
+/// Tabs available inside the main dashboard TUI.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum ActiveTab {
+    /// Overview of the active Wi-Fi interface, current speed, and all interfaces.
     Status = 0,
+    /// Interactive live Wi-Fi scanner list.
     Wifi = 1,
+    /// Real-time sparklines and per-application bandwidth table.
     LiveUsage = 2,
+    /// Bar chart of top applications by monthly usage.
     MonthlyUsage = 3,
 }
 
 impl ActiveTab {
+    /// Display titles rendered in the dashboard tab bar, ordered by tab index.
     const TITLES: [&'static str; 4] = [
         " 1: Status ",
         " 2: Wi-Fi ",
@@ -54,6 +65,15 @@ impl ActiveTab {
         " 4: Monthly Usage ",
     ];
 
+    /// Maps an arbitrary index modulo 4 to its corresponding [`ActiveTab`].
+    ///
+    /// # Arguments
+    ///
+    /// * `idx` - Tab index wrapped using `idx % 4`.
+    ///
+    /// # Returns
+    ///
+    /// The matching [`ActiveTab`] variant.
     fn from_index(idx: usize) -> Self {
         match idx % 4 {
             0 => Self::Status,
@@ -63,20 +83,58 @@ impl ActiveTab {
         }
     }
 
+    /// Returns the next tab, wrapping around from [`ActiveTab::MonthlyUsage`] to
+    /// [`ActiveTab::Status`].
     fn next(self) -> Self {
         Self::from_index((self as usize) + 1)
     }
 
+    /// Returns the previous tab, wrapping around from [`ActiveTab::Status`] to
+    /// [`ActiveTab::MonthlyUsage`].
     fn prev(self) -> Self {
         Self::from_index((self as usize + 3) % 4)
     }
 }
 
+/// Outcome returned when [`run_dashboard`] exits and restores the terminal.
 pub enum DashboardAction {
+    /// User exited the dashboard without requesting a connection.
     Quit,
+    /// User selected a Wi-Fi SSID to connect to from the Wi-Fi tab.
     ConnectWifi(String),
 }
 
+/// Runs the main tabbed `avnm` terminal dashboard until the user quits or picks a Wi-Fi network.
+///
+/// Spawns a background thread that runs [`nm::live_wifi_scan`] every 4 seconds and, when `nethogs`
+/// is installed, another thread running [`nethogs::stream_per_app_usage`]. Refreshes interface
+/// counters and sparkline histories once per second, reloads monthly application data when
+/// switching to `ActiveTab::MonthlyUsage`, and polls keyboard events every 100 milliseconds.
+///
+/// Key bindings: `Tab`/`Right`/`l` and `BackTab`/`Left`/`h` cycle tabs; `1`-`4` jump directly to
+/// a tab; `Up`/`k` and `Down`/`j` move selection on the Wi-Fi tab; `Enter` selects the
+/// highlighted Wi-Fi SSID; `q`/`Esc` quits.
+///
+/// # Arguments
+///
+/// * `interface` - Name of the Wi-Fi interface monitored and scanned by the dashboard.
+///
+/// # Returns
+///
+/// `Ok(DashboardAction::ConnectWifi(ssid))` if the user pressed `Enter` on a scanned network, or
+/// `Ok(DashboardAction::Quit)` if the user exited.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] if entering/leaving terminal raw mode, manipulating the alternate
+/// screen, initializing or drawing with `ratatui`, polling/reading terminal events, or showing
+/// the cursor fails.
+///
+/// # Side Effects
+///
+/// Spawns background threads calling `nmcli` and (if available) `nethogs`, reads `/sys/class/net`
+/// and `/var/lib/avnm/usage.toml`, and switches the terminal into raw mode and alternate screen
+/// before restoring it on exit.
 pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
     // Background Wi-Fi scanner thread
     let (wifi_tx, wifi_rx) = mpsc::channel::<Result<Vec<ScannedNetwork>, String>>();
@@ -282,6 +340,16 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
     Ok(action)
 }
 
+/// Renders the Status tab showing the active interface, current speeds, and all interfaces.
+///
+/// # Arguments
+///
+/// * `frame` - Mutable `ratatui` frame to draw into.
+/// * `area` - Layout rectangle allocated for the tab body.
+/// * `interface` - Name of the active Wi-Fi interface.
+/// * `interfaces` - Latest snapshot of network interfaces.
+/// * `rx_speed` - Measured receive rate in bytes per second.
+/// * `tx_speed` - Measured transmit rate in bytes per second.
 fn render_status(
     frame: &mut Frame,
     area: Rect,
@@ -315,6 +383,15 @@ fn render_status(
     frame.render_widget(para, area);
 }
 
+/// Renders the Wi-Fi tab containing the selectable network list and scanner status bar.
+///
+/// # Arguments
+///
+/// * `frame` - Mutable `ratatui` frame to draw into.
+/// * `area` - Layout rectangle allocated for the tab body.
+/// * `networks` - Latest scanned Wi-Fi networks.
+/// * `state` - Mutable list selection state.
+/// * `status` - Status text displayed below the network list.
 fn render_wifi(
     frame: &mut Frame,
     area: Rect,
@@ -348,6 +425,19 @@ fn render_wifi(
     frame.render_widget(bar, chunks[1]);
 }
 
+/// Renders the Live Usage tab with download/upload sparklines and the per-app bandwidth table.
+///
+/// # Arguments
+///
+/// * `frame` - Mutable `ratatui` frame to draw into.
+/// * `area` - Layout rectangle allocated for the tab body.
+/// * `interface` - Name of the monitored network interface.
+/// * `rx_vec` - Historical receive speed samples in bytes per second.
+/// * `tx_vec` - Historical transmit speed samples in bytes per second.
+/// * `rx_speed` - Latest receive speed in bytes per second.
+/// * `tx_speed` - Latest transmit speed in bytes per second.
+/// * `apps` - Latest per-process bandwidth samples from `nethogs`.
+/// * `has_nethogs` - Whether the `nethogs` executable was detected on `PATH`.
 #[allow(clippy::too_many_arguments)]
 fn render_live_usage(
     frame: &mut Frame,
@@ -444,6 +534,14 @@ fn render_live_usage(
     frame.render_widget(table, chunks[1]);
 }
 
+/// Renders the Monthly Usage tab as a horizontal bar chart or an empty-state notice.
+///
+/// # Arguments
+///
+/// * `frame` - Mutable `ratatui` frame to draw into.
+/// * `area` - Layout rectangle allocated for the tab body.
+/// * `month_key` - Month label formatted as `YYYY-MM`.
+/// * `top_apps` - Top applications as `(name, rx_bytes, tx_bytes)` tuples.
 fn render_monthly_usage(
     frame: &mut Frame,
     area: Rect,
@@ -494,6 +592,20 @@ fn render_monthly_usage(
     frame.render_widget(chart, area);
 }
 
+/// Reads cumulative `(rx_bytes, tx_bytes)` counters for a named interface.
+///
+/// # Arguments
+///
+/// * `interface` - Interface name to look up.
+///
+/// # Returns
+///
+/// `(rx_bytes, tx_bytes)` defaulting missing counters, absent interfaces, or listing failures to
+/// `0`.
+///
+/// # Side Effects
+///
+/// Queries `/sys/class/net` via [`network::list_interfaces`].
 fn read_iface_bytes(interface: &str) -> (u64, u64) {
     network::list_interfaces()
         .ok()
@@ -502,6 +614,20 @@ fn read_iface_bytes(interface: &str) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
+/// Loads up to 12 applications with the highest combined usage for the given month.
+///
+/// # Arguments
+///
+/// * `month_key` - Month key formatted as `YYYY-MM` to look up in
+///   [`usage::UsageHistory::monthly_apps`].
+///
+/// # Returns
+///
+/// Up to 12 `(app_name, rx_bytes, tx_bytes)` tuples sorted descending by `rx_bytes + tx_bytes`.
+///
+/// # Side Effects
+///
+/// Reads `/var/lib/avnm/usage.toml` via [`usage::load_usage`].
 fn load_monthly_apps(month_key: &str) -> Vec<(String, u64, u64)> {
     let history = usage::load_usage();
     let mut apps: Vec<(String, u64, u64)> = history
