@@ -1,0 +1,189 @@
+use crate::{
+    backend,
+    cli::{
+        args::{Commands, DeviceCommands, WifiCommands},
+        interactive, output,
+    },
+    network::{self, InterfaceKind, OperationalState},
+    storage,
+};
+
+pub fn run(command: Commands) {
+    match command {
+        Commands::Device {
+            command: DeviceCommands::List,
+        } => handle_device_list(),
+
+        Commands::Wifi {
+            command: WifiCommands::Scan,
+        } => handle_wifi_scan(),
+
+        Commands::Status {} => handle_status(),
+
+        Commands::Doctor {} => handle_doctor(),
+
+        _ => println!("the command is not implemented yet"),
+    }
+}
+
+fn handle_device_list() {
+    let interfaces = match network::list_interfaces() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("Failed to list interfaces: {error}");
+            return;
+        }
+    };
+
+    for interface in &interfaces {
+        let mac = interface.mac_address.as_deref().unwrap_or("N/A");
+        let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
+        let rx_b = interface.rx_bytes.map_or("N/A".to_string(), output::format_bytes);
+        let tx_b = interface.tx_bytes.map_or("N/A".to_string(), output::format_bytes);
+        let ipv4 = output::format_ips(&interface.ipv4);
+        let ipv6 = output::format_ips(&interface.ipv6);
+
+        println!(
+            "{} ({:?}) - {:?} | MAC: {} | MTU: {} | received: {} | transferred: {} | ipv4: {}, ipv6: {}",
+            interface.name, interface.kind, interface.state, mac, mtu, rx_b, tx_b, ipv4, ipv6
+        );
+    }
+
+    let wifi_ifaces: Vec<String> = interfaces
+        .iter()
+        .filter(|iface| iface.kind == InterfaceKind::Wifi)
+        .map(|iface| iface.name.clone())
+        .collect();
+
+    match interactive::prompt_user_to_select_default_wifi_interface(&wifi_ifaces) {
+        Ok(Some(selected)) => {
+            if let Err(error) = storage::settings::save_wifi_interface_preference(&selected) {
+                eprintln!("Warning: could not save default Wi-Fi interface: {error}");
+            } else {
+                println!("Saved default Wi-Fi interface: {selected}");
+            }
+        }
+        Ok(None) => println!("No Wi-Fi interfaces available to set as default."),
+        Err(error) => eprintln!("Failed to select interface: {error}"),
+    }
+}
+
+fn handle_wifi_scan() {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    match backend::linux::iw::scan_wifi(&iface) {
+        Ok(networks) if networks.is_empty() => {
+            println!("No Wi-Fi networks found on {iface}.");
+        }
+        Ok(networks) => {
+            for ap in networks {
+                let signal = ap
+                    .signal_dbm
+                    .map_or("N/A".to_string(), |s| format!("{s:.1} dBm"));
+                let freq = ap
+                    .frequency_mhz
+                    .map_or("N/A".to_string(), |f| format!("{f} MHz"));
+
+                println!(
+                    "{} | BSSID: {} | Signal: {} | Freq: {}",
+                    ap.ssid, ap.bssid, signal, freq
+                );
+            }
+        }
+        Err(error) => eprintln!("Failed to scan Wi-Fi on {iface}: {error}"),
+    }
+}
+
+fn handle_status() {
+    let interfaces = match network::list_interfaces() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("Failed to tell current status: {error}");
+            return;
+        }
+    };
+
+    let active: Vec<_> = interfaces
+        .into_iter()
+        .filter(|i| i.state == OperationalState::Up && i.kind != InterfaceKind::Loopback)
+        .collect();
+
+    if active.is_empty() {
+        println!("You are offline");
+        return;
+    }
+
+    for interface in active {
+        let ipv4 = output::format_ips(&interface.ipv4);
+        let rx_b = interface.rx_bytes.map_or("N/A".to_string(), output::format_bytes);
+        let tx_b = interface.tx_bytes.map_or("N/A".to_string(), output::format_bytes);
+
+        println!("Connected: {} ({:?})", interface.name, interface.kind);
+        println!("  IPv4: {ipv4}");
+        println!("  Data: received: {rx_b} | transferred: {tx_b}");
+    }
+}
+
+fn handle_doctor() {
+    let tools = ["iw", "wpa_supplicant", "hostapd", "dnsmasq"];
+
+    match backend::linux::iw::check_ap_sta_support() {
+        Ok(true) => println!("[OK]      AP + STA (simultaneous Wi-Fi + Hotspot) supported"),
+        Ok(false) => println!("[WARN]    AP + STA not supported on this adapter"),
+        Err(error) => println!("[ERROR]   Failed to check AP + STA support: {error}"),
+    }
+
+    for tool in tools {
+        if backend::command::command_exists(tool) {
+            println!("[OK]      {tool}");
+        } else {
+            println!("[MISSING] {tool}");
+        }
+    }
+}
+
+fn resolve_wifi_interface() -> Option<String> {
+    let interfaces = match network::list_interfaces() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("Failed to list interfaces: {error}");
+            return None;
+        }
+    };
+
+    let wifi_ifaces: Vec<String> = interfaces
+        .into_iter()
+        .filter(|iface| iface.kind == InterfaceKind::Wifi)
+        .map(|iface| iface.name)
+        .collect();
+
+    if wifi_ifaces.is_empty() {
+        eprintln!("No wifi interface found");
+        return None;
+    }
+
+    let settings = storage::settings::load_settings();
+    if let Some(saved) = settings.wifi_interface {
+        if wifi_ifaces.contains(&saved) {
+            return Some(saved);
+        }
+        eprintln!("Saved interface '{saved}' not found. Please pick another one.");
+    }
+
+    let chosen = match interactive::prompt_user_to_select_default_wifi_interface(&wifi_ifaces) {
+        Ok(Some(name)) => name,
+        Ok(None) => return None,
+        Err(e) => {
+            eprintln!("Failed to select interface: {e}");
+            return None;
+        }
+    };
+
+    if let Err(error) = storage::settings::save_wifi_interface_preference(&chosen) {
+        eprintln!("Warning: could not save default Wi-Fi interface: {error}");
+    }
+
+    Some(chosen)
+}

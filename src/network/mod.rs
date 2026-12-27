@@ -37,13 +37,7 @@ pub struct Interface {
 
 pub fn list_interfaces() -> Result<Vec<Interface>, io::Error> {
     let mut interface_array: Vec<Interface> = Vec::new();
-    let interfaces = match fs::read_dir("/sys/class/net") {
-        Ok(interfaces) => interfaces,
-        Err(error) => {
-            eprintln!("Failed to read network interfaces: {error}");
-            std::process::exit(1);
-        }
-    };
+    let interfaces = fs::read_dir("/sys/class/net")?;
 
     let all_addrs = if_addrs::get_if_addrs().unwrap_or_default();
 
