@@ -19,8 +19,15 @@ pub fn run(command: Commands) {
         } => handle_wifi_scan(),
 
         Commands::Wifi {
-            command: WifiCommands::Connect { ssid },
+            command: WifiCommands::Connect { ssid: Some(ssid) },
         } => handle_wifi_connect(&ssid),
+
+        Commands::Wifi {
+            command: WifiCommands::Connect { ssid: None },
+        }
+        | Commands::Wifi {
+            command: WifiCommands::Interactive,
+        } => handle_wifi_scan_and_connect(),
 
         Commands::Wifi {
             command: WifiCommands::Disconnect,
@@ -85,23 +92,13 @@ fn handle_wifi_scan() {
         return;
     };
 
-    match backend::linux::iw::scan_wifi(&iface) {
+    match backend::linux::nm::live_wifi_scan(&iface) {
         Ok(networks) if networks.is_empty() => {
             println!("No Wi-Fi networks found on {iface}.");
         }
         Ok(networks) => {
-            for ap in networks {
-                let signal = ap
-                    .signal_dbm
-                    .map_or("N/A".to_string(), |s| format!("{s:.1} dBm"));
-                let freq = ap
-                    .frequency_mhz
-                    .map_or("N/A".to_string(), |f| format!("{f} MHz"));
-
-                println!(
-                    "{} | BSSID: {} | Signal: {} | Freq: {}",
-                    ap.ssid, ap.bssid, signal, freq
-                );
+            for net in networks {
+                println!("{} | Signal: {}% | Security: {}", net.ssid, net.signal, net.security);
             }
         }
         Err(error) => eprintln!("Failed to scan Wi-Fi on {iface}: {error}"),
@@ -234,4 +231,37 @@ fn handle_wifi_disconnect() {
         Ok(()) => println!("Disconnected from {iface}!"),
         Err(error) => eprintln!("Failed to disconnect {iface}: {error}"),
     }
+}
+
+fn handle_wifi_scan_and_connect() {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    let selected_ssid = loop {
+        println!("Scanning for Wi-Fi networks on {iface}...");
+        let networks = match backend::linux::nm::live_wifi_scan(&iface) {
+            Ok(list) => list,
+            Err(error) => {
+                eprintln!("Failed to scan Wi-Fi: {error}");
+                return;
+            }
+        };
+
+        if networks.is_empty() {
+            println!("No networks found.");
+            return;
+        }
+
+        match interactive::select_wifi_network(&networks) {
+            Ok(interactive::NetworkMenuChoice::Rescan) => continue,
+            Ok(interactive::NetworkMenuChoice::Selected(ssid)) => break ssid,
+            Err(error) => {
+                eprintln!("Selection cancelled: {error}");
+                return;
+            }
+        }
+    };
+
+    handle_wifi_connect(&selected_ssid);
 }

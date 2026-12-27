@@ -19,9 +19,11 @@ pub enum DeviceCommands {
 pub enum WifiCommands {
     Scan,
     Connect {
-        ssid: String,
+        ssid: Option<String>,
     },
-    Disconnect
+    #[command(alias = "scan-connect")]
+    Interactive,
+    Disconnect,
 }
 
 #[derive(Subcommand, Debug)]
