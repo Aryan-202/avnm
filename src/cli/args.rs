@@ -69,12 +69,18 @@ pub enum Commands {
 
     /// Show data usage summary
     Usage {
-        /// Show only today's data usage
+        /// Show today's total data usage
         #[arg(long)]
         today: bool,
-        /// Show only this month's data usage
+        /// Show this month's per-app usage chart
         #[arg(long)]
         month: bool,
+        /// Run the background per-app usage collector (used by systemd)
+        #[arg(long, hide = true)]
+        daemon: bool,
+        /// Install and enable the background systemd tracking service (requires sudo)
+        #[arg(long)]
+        install_service: bool,
     },
 
     /// Run health checks

@@ -53,7 +53,12 @@ pub fn run(command: Commands) {
 
         Commands::Doctor {} => handle_doctor(),
 
-        Commands::Usage { today, month } => handle_usage(today, month),
+        Commands::Usage {
+            today,
+            month,
+            daemon,
+            install_service,
+        } => handle_usage(today, month, daemon, install_service),
     }
 }
 
@@ -347,37 +352,60 @@ fn handle_hotspot_status() {
     }
 }
 
-fn handle_usage(today_only: bool, month_only: bool) {
-    if !today_only && !month_only {
+fn handle_usage(today: bool, month: bool, daemon: bool, install_service: bool) {
+    if daemon {
+        let iface = std::env::var("AVNM_INTERFACE")
+            .ok()
+            .or_else(resolve_wifi_interface);
+        let Some(iface) = iface else {
+            eprintln!("No Wi-Fi interface found for usage daemon.");
+            return;
+        };
+        crate::usage::daemon::run_collector(&iface);
+        return;
+    }
+
+    if install_service {
         let Some(iface) = resolve_wifi_interface() else {
             return;
         };
-        if let Err(error) = crate::tui::usage_dashboard::run_usage_dashboard(&iface) {
-            eprintln!("Usage dashboard error: {error}");
+        match crate::usage::daemon::install_systemd_service(&iface) {
+            Ok(()) => println!("Installed and started avnm-usage.service for {iface}!"),
+            Err(error) => {
+                eprintln!("Failed to install service (try running with sudo): {error}");
+            }
         }
         return;
     }
 
-    let interfaces = match network::list_interfaces() {
-        Ok(list) => list,
-        Err(error) => {
-            eprintln!("Failed to read network interfaces: {error}");
-            return;
+    if month {
+        if let Err(error) = crate::tui::monthly_usage::show_monthly_apps_tui() {
+            eprintln!("Monthly usage TUI error: {error}");
         }
+        return;
+    }
+
+    if today {
+        let interfaces = match network::list_interfaces() {
+            Ok(list) => list,
+            Err(error) => {
+                eprintln!("Failed to read network interfaces: {error}");
+                return;
+            }
+        };
+        let summary = crate::usage::record_and_summarize(&interfaces);
+        let total = output::format_bytes(summary.today.rx_bytes + summary.today.tx_bytes);
+        let rx = output::format_bytes(summary.today.rx_bytes);
+        let tx = output::format_bytes(summary.today.tx_bytes);
+        println!("Today      Total: {total:<10} (↓ {rx} | ↑ {tx})");
+        return;
+    }
+
+    // Default: live real-time sparkline & per-app dashboard
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
     };
-
-    let summary = crate::usage::record_and_summarize(&interfaces);
-
-    let print_row = |label: &str, c: &storage::usage::ByteCounters| {
-        let total = output::format_bytes(c.rx_bytes + c.tx_bytes);
-        let rx = output::format_bytes(c.rx_bytes);
-        let tx = output::format_bytes(c.tx_bytes);
-        println!("{label:<10} Total: {total:<10} (↓ {rx} | ↑ {tx})");
-    };
-
-    if today_only {
-        print_row("Today", &summary.today);
-    } else {
-        print_row("Month", &summary.month);
+    if let Err(error) = crate::tui::usage_dashboard::run_usage_dashboard(&iface) {
+        eprintln!("Usage dashboard error: {error}");
     }
 }

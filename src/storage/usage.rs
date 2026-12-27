@@ -1,8 +1,8 @@
-use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
+use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ByteCounters {
     pub rx_bytes: u64,
     pub tx_bytes: u64,
@@ -10,37 +10,28 @@ pub struct ByteCounters {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct UsageHistory {
-    /// Last raw kernel counters per interface (used to compute deltas)
+    /// Last raw kernel counters per interface
     pub last_snapshot: BTreeMap<String, ByteCounters>,
-    /// Daily totals keyed by "YYYY-MM-DD"
+    /// Daily interface totals keyed by "YYYY-MM-DD"
     pub daily: BTreeMap<String, ByteCounters>,
+    /// Monthly per-app totals: "YYYY-MM" -> (app_name -> ByteCounters)
+    pub monthly_apps: BTreeMap<String, BTreeMap<String, ByteCounters>>,
 }
 
-fn usage_path() -> io::Result<PathBuf> {
-    let config_dir = match env::var_os("XDG_CONFIG_HOME") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(
-            env::var_os("HOME")
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?,
-        )
-        .join(".config"),
-    };
-
-    Ok(config_dir.join("avnm").join("usage.toml"))
+fn usage_path() -> PathBuf {
+    // Shared path so both the root daemon and your normal user CLI read the same file
+    PathBuf::from("/var/lib/avnm/usage.toml")
 }
 
 pub fn load_usage() -> UsageHistory {
-    let Ok(path) = usage_path() else {
-        return UsageHistory::default();
-    };
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(content) = fs::read_to_string(usage_path()) else {
         return UsageHistory::default();
     };
     toml::from_str(&content).unwrap_or_default()
 }
 
 pub fn save_usage(history: &UsageHistory) -> io::Result<()> {
-    let path = usage_path()?;
+    let path = usage_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
