@@ -4,10 +4,6 @@ use dialoguer::{Password, Select, theme::ColorfulTheme};
 
 use crate::backend::linux::nm::ScannedNetwork;
 
-pub enum NetworkMenuChoice {
-    Rescan,
-    Selected(String),
-}
 
 pub fn prompt_user_to_select_default_wifi_interface(interfaces: &[String]) -> io::Result<Option<String>> {
     match interfaces.len() {
@@ -33,16 +29,11 @@ pub fn prompt_wifi_password(ssid: &str) -> io::Result<String> {
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
 }
 
-pub fn select_wifi_network(networks: &[ScannedNetwork]) -> io::Result<NetworkMenuChoice> {
-    let mut items: Vec<String> = Vec::with_capacity(networks.len() + 1);
-    items.push("↻ Rescan networks".to_string());
-
-    for net in networks {
-        items.push(format!(
-            "{}  ({}% | {})",
-            net.ssid, net.signal, net.security
-        ));
-    }
+pub fn select_wifi_network(networks: &[ScannedNetwork]) -> io::Result<String> {
+    let items: Vec<String> = networks
+        .iter()
+        .map(|net| format!("{}  ({}% | {})", net.ssid, net.signal, net.security))
+        .collect();
 
     let choice = Select::with_theme(&ColorfulTheme::default())
         .with_prompt("Select a Wi-Fi network")
@@ -51,11 +42,5 @@ pub fn select_wifi_network(networks: &[ScannedNetwork]) -> io::Result<NetworkMen
         .interact()
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
 
-    if choice == 0 {
-        Ok(NetworkMenuChoice::Rescan)
-    } else {
-        Ok(NetworkMenuChoice::Selected(
-            networks[choice - 1].ssid.clone(),
-        ))
-    }
+    Ok(networks[choice].ssid.clone())
 }

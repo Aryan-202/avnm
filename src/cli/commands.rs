@@ -238,30 +238,9 @@ fn handle_wifi_scan_and_connect() {
         return;
     };
 
-    let selected_ssid = loop {
-        println!("Scanning for Wi-Fi networks on {iface}...");
-        let networks = match backend::linux::nm::live_wifi_scan(&iface) {
-            Ok(list) => list,
-            Err(error) => {
-                eprintln!("Failed to scan Wi-Fi: {error}");
-                return;
-            }
-        };
-
-        if networks.is_empty() {
-            println!("No networks found.");
-            return;
-        }
-
-        match interactive::select_wifi_network(&networks) {
-            Ok(interactive::NetworkMenuChoice::Rescan) => continue,
-            Ok(interactive::NetworkMenuChoice::Selected(ssid)) => break ssid,
-            Err(error) => {
-                eprintln!("Selection cancelled: {error}");
-                return;
-            }
-        }
-    };
-
-    handle_wifi_connect(&selected_ssid);
+    match crate::tui::wifi_picker::pick_wifi_live(&iface) {
+        Ok(Some(ssid)) => handle_wifi_connect(&ssid),
+        Ok(None) => println!("Cancelled."),
+        Err(error) => eprintln!("TUI error: {error}"),
+    }
 }
