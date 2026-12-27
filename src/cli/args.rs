@@ -18,6 +18,9 @@ pub enum DeviceCommands {
 #[derive(Subcommand, Debug)]
 pub enum WifiCommands {
     Scan,
+    Connect {
+        ssid: String,
+    }
 }
 
 #[derive(Subcommand, Debug)]

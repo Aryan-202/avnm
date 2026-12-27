@@ -18,6 +18,10 @@ pub fn run(command: Commands) {
             command: WifiCommands::Scan,
         } => handle_wifi_scan(),
 
+        Commands::Wifi {
+            command: WifiCommands::Connect { ssid },
+        } => handle_wifi_connect(&ssid),
+
         Commands::Status {} => handle_status(),
 
         Commands::Doctor {} => handle_doctor(),
@@ -38,8 +42,12 @@ fn handle_device_list() {
     for interface in &interfaces {
         let mac = interface.mac_address.as_deref().unwrap_or("N/A");
         let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
-        let rx_b = interface.rx_bytes.map_or("N/A".to_string(), output::format_bytes);
-        let tx_b = interface.tx_bytes.map_or("N/A".to_string(), output::format_bytes);
+        let rx_b = interface
+            .rx_bytes
+            .map_or("N/A".to_string(), output::format_bytes);
+        let tx_b = interface
+            .tx_bytes
+            .map_or("N/A".to_string(), output::format_bytes);
         let ipv4 = output::format_ips(&interface.ipv4);
         let ipv6 = output::format_ips(&interface.ipv6);
 
@@ -117,8 +125,12 @@ fn handle_status() {
 
     for interface in active {
         let ipv4 = output::format_ips(&interface.ipv4);
-        let rx_b = interface.rx_bytes.map_or("N/A".to_string(), output::format_bytes);
-        let tx_b = interface.tx_bytes.map_or("N/A".to_string(), output::format_bytes);
+        let rx_b = interface
+            .rx_bytes
+            .map_or("N/A".to_string(), output::format_bytes);
+        let tx_b = interface
+            .tx_bytes
+            .map_or("N/A".to_string(), output::format_bytes);
 
         println!("Connected: {} ({:?})", interface.name, interface.kind);
         println!("  IPv4: {ipv4}");
@@ -127,7 +139,7 @@ fn handle_status() {
 }
 
 fn handle_doctor() {
-    let tools = ["iw", "wpa_supplicant", "hostapd", "dnsmasq"];
+    let tools = ["nmcli", "iw", "wpa_supplicant", "hostapd", "dnsmasq"];
 
     match backend::linux::iw::check_ap_sta_support() {
         Ok(true) => println!("[OK]      AP + STA (simultaneous Wi-Fi + Hotspot) supported"),
@@ -186,4 +198,24 @@ fn resolve_wifi_interface() -> Option<String> {
     }
 
     Some(chosen)
+}
+
+fn handle_wifi_connect(ssid: &str) {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    let password = match interactive::prompt_wifi_password(ssid) {
+        Ok(pw) => pw,
+        Err(error) => {
+            eprintln!("Failed to read password: {error}");
+            return;
+        }
+    };
+
+    println!("Connecting to '{ssid}' on {iface}...");
+    match backend::linux::nm::connect_wifi(&iface, ssid, &password) {
+        Ok(()) => println!("Connected to '{ssid}' on {iface}!"),
+        Err(error) => eprintln!("Failed to connect: {error}"),
+    }
 }
