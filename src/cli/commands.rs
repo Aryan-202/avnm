@@ -53,7 +53,7 @@ pub fn run(command: Commands) {
 
         Commands::Doctor {} => handle_doctor(),
 
-        _ => println!("the command is not implemented yet"),
+        Commands::Usage { today, month } => handle_usage(today, month),
     }
 }
 
@@ -344,5 +344,34 @@ fn handle_hotspot_status() {
         }
         Ok(None) => println!("Hotspot is not running."),
         Err(error) => eprintln!("Failed to check hotspot status: {error}"),
+    }
+}
+
+fn handle_usage(today_only: bool, month_only: bool) {
+    let interfaces = match network::list_interfaces() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("Failed to read network interfaces: {error}");
+            return;
+        }
+    };
+
+    let summary = crate::usage::record_and_summarize(&interfaces);
+
+    let print_row = |label: &str, c: &storage::usage::ByteCounters| {
+        let total = output::format_bytes(c.rx_bytes + c.tx_bytes);
+        let rx = output::format_bytes(c.rx_bytes);
+        let tx = output::format_bytes(c.tx_bytes);
+        println!("{label:<10} Total: {total:<10} (↓ {rx} | ↑ {tx})");
+    };
+
+    if today_only {
+        print_row("Today", &summary.today);
+    } else if month_only {
+        print_row("Month", &summary.month);
+    } else {
+        print_row("Today", &summary.today);
+        print_row("Month", &summary.month);
+        print_row("All-time", &summary.total);
     }
 }

@@ -67,7 +67,15 @@ pub enum Commands {
         command: HotspotCommands,
     },
 
-    Usage {},
+    /// Show data usage summary
+    Usage {
+        /// Show only today's data usage
+        #[arg(long)]
+        today: bool,
+        /// Show only this month's data usage
+        #[arg(long)]
+        month: bool,
+    },
 
     /// Run health checks
     Doctor {},
