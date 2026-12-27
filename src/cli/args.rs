@@ -24,6 +24,12 @@ pub enum WifiCommands {
     #[command(alias = "scan-connect")]
     Interactive,
     Disconnect,
+
+    Saved,
+
+    Forget {
+        ssid: String,
+    }
 }
 
 #[derive(Subcommand, Debug)]

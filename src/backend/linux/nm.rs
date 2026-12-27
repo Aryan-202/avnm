@@ -89,3 +89,23 @@ pub fn live_wifi_scan(interface: &str) -> Result<Vec<ScannedNetwork>, io::Error>
 
     Ok(networks)
 }
+
+pub fn list_saved_wifi() -> Result<Vec<String>, io::Error> {
+    let output = run_command("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"])?;
+    let mut saved = Vec::new();
+
+    for line in output.lines() {
+        if let Some((name, conn_type)) = line.rsplit_once(':') {
+            if conn_type.trim() == "802-11-wireless" {
+                saved.push(name.to_string());
+            }
+        }
+    }
+
+    Ok(saved)
+}
+
+pub fn forget_wifi(ssid: &str) -> Result<(), io::Error> {
+    run_command("nmcli", &["connection", "delete", ssid])?;
+    Ok(())
+}

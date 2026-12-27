@@ -33,6 +33,14 @@ pub fn run(command: Commands) {
             command: WifiCommands::Disconnect,
         } => handle_wifi_disconnect(),
 
+        Commands::Wifi {
+            command: WifiCommands::Saved,
+        } => handle_wifi_saved(),
+
+        Commands::Wifi {
+            command: WifiCommands::Forget { ssid },
+        } => handle_wifi_forget(&ssid),
+        
         Commands::Status {} => handle_status(),
 
         Commands::Doctor {} => handle_doctor(),
@@ -98,7 +106,10 @@ fn handle_wifi_scan() {
         }
         Ok(networks) => {
             for net in networks {
-                println!("{} | Signal: {}% | Security: {}", net.ssid, net.signal, net.security);
+                println!(
+                    "{} | Signal: {}% | Security: {}",
+                    net.ssid, net.signal, net.security
+                );
             }
         }
         Err(error) => eprintln!("Failed to scan Wi-Fi on {iface}: {error}"),
@@ -242,5 +253,27 @@ fn handle_wifi_scan_and_connect() {
         Ok(Some(ssid)) => handle_wifi_connect(&ssid),
         Ok(None) => println!("Cancelled."),
         Err(error) => eprintln!("TUI error: {error}"),
+    }
+}
+
+fn handle_wifi_saved() {
+    match backend::linux::nm::list_saved_wifi() {
+        Ok(profiles) if profiles.is_empty() => {
+            println!("No saved Wi-Fi profiles found.");
+        }
+        Ok(profiles) => {
+            println!("Saved Wi-Fi profiles:");
+            for name in profiles {
+                println!("  - {name}");
+            }
+        }
+        Err(error) => eprintln!("Failed to list saved Wi-Fi profiles: {error}"),
+    }
+}
+
+fn handle_wifi_forget(ssid: &str) {
+    match backend::linux::nm::forget_wifi(ssid) {
+        Ok(()) => println!("Forgot saved Wi-Fi profile '{ssid}'."),
+        Err(error) => eprintln!("Failed to forget '{ssid}': {error}"),
     }
 }

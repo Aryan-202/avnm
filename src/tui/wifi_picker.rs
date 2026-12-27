@@ -150,7 +150,7 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
         }
     }
 
-    // 5. Always restore the terminal before returning
+    // Always restore the terminal before returning
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
