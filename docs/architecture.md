@@ -30,6 +30,7 @@ avnm device list                    # List available network interfaces
 ```bash
 avnm wifi scan                      # Scan for nearby Wi-Fi networks
 avnm wifi connect "SSID"            # Connect to a Wi-Fi network
+avnm wifi scan and connect          # Scan the network dynamically and use dialoguer to navigate through wifi       available and hit enter to enter the password after entering the password wifi connects
 avnm wifi disconnect                # Disconnect from the active Wi-Fi network
 avnm wifi saved                     # List saved Wi-Fi profiles
 avnm wifi forget "SSID"             # Remove a saved Wi-Fi profile
@@ -182,7 +183,7 @@ avnm/
 
 ### Phase 1: MVP CLI (Start Here)
 Goal: A working, modular binary with nested `clap` subcommands (`wifi`, `device`, `hotspot`, `usage`, `status`, `doctor`, `backend`).
-- [ ] `src/main.rs` and `src/lib.rs`
+- [x] `src/main.rs` and `src/lib.rs`
 - [ ] `src/core/error.rs` — basic error enum
 - [ ] `src/cli/args.rs` — `clap` derive structs matching the planned CLI commands
 - [ ] `src/backend/command.rs` — helper to run Linux commands and capture stdout/stderr
