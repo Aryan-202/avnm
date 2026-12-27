@@ -119,3 +119,51 @@ pub fn connect_saved_wifi(interface: &str, ssid: &str) ->Result<(), io::Error> {
         Err(io::Error::new(io::ErrorKind::Other, format!("Unexpected output: {output}")))
     }
 }
+
+pub fn start_hotspot(interface: &str, ssid: &str, password: &str) -> Result<(), io::Error> {
+    let output = run_command(
+        "nmcli",
+        &[
+            "dev",
+            "wifi",
+            "hotspot",
+            "ifname",
+            interface,
+            "ssid",
+            ssid,
+            "password",
+            password,
+        ],
+    )?;
+
+    if output.contains("successfully activated") {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("Unexpected nmcli output: {output}"),
+        ))
+    }
+}
+
+pub fn stop_hotspot() -> Result<(), io::Error> {
+    run_command("nmcli", &["connection", "down", "Hotspot"])?;
+    Ok(())
+}
+
+pub fn hotspot_status() -> Result<Option<String>, io::Error> {
+    let output = run_command(
+        "nmcli",
+        &["-t", "-f", "NAME,DEVICE", "connection", "show", "--active"],
+    )?;
+
+    for line in output.lines() {
+        if let Some((name, device)) = line.rsplit_once(':') {
+            if name == "Hotspot" {
+                return Ok(Some(device.to_string()));
+            }
+        }
+    }
+
+    Ok(None)
+}

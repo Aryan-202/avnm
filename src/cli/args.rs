@@ -29,7 +29,22 @@ pub enum WifiCommands {
 
     Forget {
         ssid: String,
-    }
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HotspotCommands {
+    /// Start a Wi-Fi hotspot
+    Start {
+        #[arg(long, default_value = "Linux-Hotspot")]
+        ssid: String,
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// Stop the active hotspot
+    Stop,
+    /// Check hotspot status
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -47,7 +62,10 @@ pub enum Commands {
         command: WifiCommands,
     },
 
-    Hotspot {},
+    Hotspot {
+        #[command(subcommand)]
+        command: HotspotCommands,
+    },
 
     Usage {},
 

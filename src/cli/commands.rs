@@ -1,11 +1,7 @@
 use crate::{
-    backend,
-    cli::{
-        args::{Commands, DeviceCommands, WifiCommands},
-        interactive, output,
-    },
-    network::{self, InterfaceKind, OperationalState},
-    storage,
+    backend, cli::{
+        args::{Commands, DeviceCommands, HotspotCommands, WifiCommands}, interactive, output,
+    }, network::{self, InterfaceKind, OperationalState}, storage,
 };
 
 pub fn run(command: Commands) {
@@ -40,6 +36,18 @@ pub fn run(command: Commands) {
         Commands::Wifi {
             command: WifiCommands::Forget { ssid },
         } => handle_wifi_forget(&ssid),
+
+        Commands::Hotspot {
+            command: HotspotCommands::Start { ssid, password },
+        } => handle_hotspot_start(&ssid, password),
+
+        Commands::Hotspot {
+            command: HotspotCommands::Stop,
+        } => handle_hotspot_stop(),
+
+        Commands::Hotspot {
+            command: HotspotCommands::Status,
+        } => handle_hotspot_status(),
 
         Commands::Status {} => handle_status(),
 
@@ -291,5 +299,50 @@ fn handle_wifi_forget(ssid: &str) {
     match backend::linux::nm::forget_wifi(ssid) {
         Ok(()) => println!("Forgot saved Wi-Fi profile '{ssid}'."),
         Err(error) => eprintln!("Failed to forget '{ssid}': {error}"),
+    }
+}
+
+fn handle_hotspot_start(ssid: &str, password: Option<String>) {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    let pw = match password {
+        Some(p) => p,
+        None => match interactive::prompt_wifi_password(ssid) {
+            Ok(p) => p,
+            Err(error) => {
+                eprintln!("Failed to read password: {error}");
+                return;
+            }
+        },
+    };
+
+    if pw.len() < 8 {
+        eprintln!("Hotspot password must be at least 8 characters.");
+        return;
+    }
+
+    println!("Starting hotspot '{ssid}' on {iface}...");
+    match backend::linux::nm::start_hotspot(&iface, ssid, &pw) {
+        Ok(()) => println!("Hotspot '{ssid}' is live on {iface}!"),
+        Err(error) => eprintln!("Failed to start hotspot: {error}"),
+    }
+}
+
+fn handle_hotspot_stop() {
+    match backend::linux::nm::stop_hotspot() {
+        Ok(()) => println!("Hotspot stopped."),
+        Err(error) => eprintln!("Failed to stop hotspot (is it running?): {error}"),
+    }
+}
+
+fn handle_hotspot_status() {
+    match backend::linux::nm::hotspot_status() {
+        Ok(Some(device)) => {
+            println!("Hotspot is ACTIVE on {device}.");
+        }
+        Ok(None) => println!("Hotspot is not running."),
+        Err(error) => eprintln!("Failed to check hotspot status: {error}"),
     }
 }
