@@ -22,6 +22,10 @@ pub fn run(command: Commands) {
             command: WifiCommands::Connect { ssid },
         } => handle_wifi_connect(&ssid),
 
+        Commands::Wifi {
+            command: WifiCommands::Disconnect,
+        } => handle_wifi_disconnect(),
+
         Commands::Status {} => handle_status(),
 
         Commands::Doctor {} => handle_doctor(),
@@ -217,5 +221,17 @@ fn handle_wifi_connect(ssid: &str) {
     match backend::linux::nm::connect_wifi(&iface, ssid, &password) {
         Ok(()) => println!("Connected to '{ssid}' on {iface}!"),
         Err(error) => eprintln!("Failed to connect: {error}"),
+    }
+}
+
+fn handle_wifi_disconnect() {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    println!("Disconnecting {iface}...");
+    match backend::linux::nm::disconnect(&iface) {
+        Ok(()) => println!("Disconnected from {iface}!"),
+        Err(error) => eprintln!("Failed to disconnect {iface}: {error}"),
     }
 }

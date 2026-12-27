@@ -28,6 +28,14 @@ pub fn connect_wifi(interface: &str, ssid: &str, password: &str) -> Result<(), i
 }
 
 pub fn disconnect(interface: &str) -> Result<(), io::Error> {
-    run_command("nmcli", &["dev", "disconnect", interface])?;
-    Ok(())
+    let output = run_command("nmcli", &["dev", "disconnect", interface])?;
+
+    if output.contains("successfully disconnected") {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("Unexpected nmcli output: {output}"),
+        ))
+    }
 }

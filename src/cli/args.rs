@@ -20,7 +20,8 @@ pub enum WifiCommands {
     Scan,
     Connect {
         ssid: String,
-    }
+    },
+    Disconnect
 }
 
 #[derive(Subcommand, Debug)]
