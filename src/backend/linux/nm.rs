@@ -109,3 +109,13 @@ pub fn forget_wifi(ssid: &str) -> Result<(), io::Error> {
     run_command("nmcli", &["connection", "delete", ssid])?;
     Ok(())
 }
+
+pub fn connect_saved_wifi(interface: &str, ssid: &str) ->Result<(), io::Error> {
+    let output = run_command("nmcli", &["connection", "up", ssid, "ifname", interface])?;
+
+    if output.contains("successfully activated") {
+        Ok(())
+    } else {
+        Err(io::Error::new(io::ErrorKind::Other, format!("Unexpected output: {output}")))
+    }
+}

@@ -40,7 +40,7 @@ pub fn run(command: Commands) {
         Commands::Wifi {
             command: WifiCommands::Forget { ssid },
         } => handle_wifi_forget(&ssid),
-        
+
         Commands::Status {} => handle_status(),
 
         Commands::Doctor {} => handle_doctor(),
@@ -216,6 +216,22 @@ fn handle_wifi_connect(ssid: &str) {
     let Some(iface) = resolve_wifi_interface() else {
         return;
     };
+
+    let saved_profiles = backend::linux::nm::list_saved_wifi().unwrap_or_default();
+    let is_saved = saved_profiles.iter().any(|name| name == ssid);
+
+    if is_saved {
+        println!("'{ssid}' is saved — connecting directly on {iface}...");
+        match backend::linux::nm::connect_saved_wifi(&iface, ssid) {
+            Ok(()) => {
+                println!("Connected to '{ssid}' on {iface}!");
+                return;
+            }
+            Err(error) => {
+                eprintln!("Saved profile failed ({error}). Asking for password instead...");
+            }
+        }
+    }
 
     let password = match interactive::prompt_wifi_password(ssid) {
         Ok(pw) => pw,
