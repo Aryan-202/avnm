@@ -409,3 +409,17 @@ fn handle_usage(today: bool, month: bool, daemon: bool, install_service: bool) {
         eprintln!("Usage dashboard error: {error}");
     }
 }
+
+pub fn handle_dashboard() {
+    let Some(iface) = resolve_wifi_interface() else {
+        return;
+    };
+
+    match crate::tui::dashboard::run_dashboard(&iface) {
+        Ok(crate::tui::dashboard::DashboardAction::ConnectWifi(ssid)) => {
+            handle_wifi_connect(&ssid);
+        }
+        Ok(crate::tui::dashboard::DashboardAction::Quit) => {}
+        Err(error) => eprintln!("Dashboard error: {error}"),
+    }
+}

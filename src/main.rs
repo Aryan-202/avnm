@@ -1,7 +1,10 @@
-use avnm::cli::{args::Cli, commands};
+use avnm::cli::{args::Cli};
 use clap::Parser;
 
 fn main() {
     let cli = Cli::parse();
-    commands::run(cli.command);
+    match cli.command {
+        Some(cmd) => avnm::cli::commands::run(cmd),
+        None => avnm::cli::commands::handle_dashboard(),
+    }
 }
