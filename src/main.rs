@@ -3,7 +3,10 @@ use clap::{Parser, Subcommand};
 use crate::network::{InterfaceKind, OperationalState};
 
 pub mod backend;
+pub mod cli;
 pub mod network;
+pub mod storage;
+pub mod wifi;
 
 #[derive(Parser, Debug)]
 #[command(name = "avnm", version, about, long_about = None)]
@@ -21,6 +24,11 @@ enum DeviceCommands {
 }
 
 #[derive(Subcommand, Debug)]
+enum WifiCommands {
+    Scan,
+}
+
+#[derive(Subcommand, Debug)]
 enum Commands {
     /// Show current network and connection status
     Status {},
@@ -30,7 +38,10 @@ enum Commands {
         command: DeviceCommands,
     },
 
-    Wifi {},
+    Wifi {
+        #[command(subcommand)]
+        command: WifiCommands,
+    },
 
     Hotspot {},
 
@@ -57,6 +68,51 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn resolve_wifi_interface() -> Option<String> {
+    let interfaces = match network::list_interfaces() {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("Failed to list interfaces: {error}");
+            return None;
+        }
+    };
+
+    let wifi_ifaces: Vec<String> = interfaces
+        .into_iter()
+        .filter(|iface| iface.kind == InterfaceKind::Wifi)
+        .map(|iface| iface.name)
+        .collect();
+
+    if wifi_ifaces.is_empty() {
+        eprintln!("No wifi interface found");
+        return None;
+    }
+
+    let settings = storage::settings::load_settings();
+    if let Some(saved) = settings.wifi_interface {
+        if wifi_ifaces.contains(&saved) {
+            return Some(saved);
+        }
+        eprintln!("Saved interface '{saved}' not found. Please pick another one.");
+    }
+
+    let chosen = match cli::interactive::prompt_user_to_select_default_wifi_interface(&wifi_ifaces)
+    {
+        Ok(Some(name)) => name,
+        Ok(None) => return None,
+        Err(e) => {
+            eprintln!("Failed to select interface: {e}");
+            return None;
+        }
+    };
+
+    if let Err(error) = storage::settings::save_wifi_interface_preference(&chosen) {
+        eprintln!("Warning: could not save default Wi-Fi interface: {error}");
+    }
+
+    Some(chosen)
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -65,7 +121,7 @@ fn main() {
             command: DeviceCommands::List,
         } => match network::list_interfaces() {
             Ok(interfaces) => {
-                for interface in interfaces {
+                for interface in &interfaces {
                     let mac = interface.mac_address.as_deref().unwrap_or("N/A");
                     let mtu = interface.mtu.map_or("N/A".to_string(), |v| v.to_string());
                     let rx_b = interface.rx_bytes.map_or("N/A".to_string(), format_bytes);
@@ -95,11 +151,62 @@ fn main() {
                         ipv6
                     );
                 }
+                let wifi_ifaces: Vec<String> = interfaces
+                    .iter()
+                    .filter(|iface| iface.kind == InterfaceKind::Wifi)
+                    .map(|iface| iface.name.clone())
+                    .collect();
+
+                match cli::interactive::prompt_user_to_select_default_wifi_interface(&wifi_ifaces) {
+                    Ok(Some(selected)) => {
+                        if let Err(error) =
+                            storage::settings::save_wifi_interface_preference(&selected)
+                        {
+                            eprintln!("Warning: could not save default Wi-Fi interface: {error}");
+                        } else {
+                            println!("Saved default Wi-Fi interface: {selected}");
+                        }
+                    }
+                    Ok(None) => println!("No Wi-Fi interfaces available to set as default."),
+                    Err(error) => eprintln!("Failed to select interface: {error}"),
+                }
             }
             Err(error) => {
                 eprintln!("Failed to list interfaces: {error}");
             }
         },
+        Commands::Wifi {
+            command: WifiCommands::Scan,
+        } => {
+            let Some(iface) = resolve_wifi_interface() else {
+                return;
+            };
+
+            match backend::linux::iw::scan_wifi(&iface) {
+                Ok(networks) => {
+                    if networks.is_empty() {
+                        println!("No Wi-Fi networks found on {iface}.");
+                    } else {
+                        for ap in networks {
+                            let signal = ap
+                                .signal_dbm
+                                .map_or("N/A".to_string(), |s| format!("{s:.1} dBm"));
+                            let freq = ap
+                                .frequency_mhz
+                                .map_or("N/A".to_string(), |f| format!("{f} MHz"));
+
+                            println!(
+                                "{} | BSSID: {} | Signal: {} | Freq: {}",
+                                ap.ssid, ap.bssid, signal, freq
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Failed to scan Wi-Fi on {iface}: {error}");
+                }
+            }
+        }
 
         Commands::Status {} => match network::list_interfaces() {
             Ok(interfaces) => {
