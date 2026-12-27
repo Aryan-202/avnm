@@ -1,14 +1,30 @@
 use std::{
-    io::{BufRead, BufReader},
+    fs,
+    io::{self, BufRead, BufReader},
+    path::Path,
     process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use chrono::Local;
 
-use crate::storage::usage;
+use crate::{backend::command::run_command, storage::usage};
+
+const SERVICE_PATH: &str = "/etc/systemd/system/avnm-usage.service";
+const SERVICE_NAME: &str = "avnm-usage.service";
 
 pub fn run_collector(interface: &str) {
     let interval_secs: f64 = 5.0;
+    let running = Arc::new(AtomicBool::new(true));
+    let r = Arc::clone(&running);
+
+    // Handle SIGINT (Ctrl+C) and SIGTERM (systemctl stop / reboot)
+    let _ = ctrlc::set_handler(move || {
+        r.store(false, Ordering::SeqCst);
+    });
 
     let Ok(mut child) = Command::new("nethogs")
         .args(["-t", "-d", "5", interface])
@@ -29,6 +45,10 @@ pub fn run_collector(interface: &str) {
     let mut dirty_ticks = 0u32;
 
     for line in reader.lines().map_while(Result::ok) {
+        if !running.load(Ordering::SeqCst) {
+            break;
+        }
+
         let trimmed = line.trim();
 
         if trimmed.starts_with("Refreshing:") {
@@ -54,7 +74,6 @@ pub fn run_collector(interface: &str) {
             continue;
         }
 
-        // Convert "/usr/bin/firefox/1234/1000" -> "firefox"
         let segs: Vec<&str> = parts[0].split('/').collect();
         let raw_name = if segs.len() >= 3 {
             segs[segs.len() - 3]
@@ -74,9 +93,15 @@ pub fn run_collector(interface: &str) {
         entry.rx_bytes += (rx_kbps * 1024.0 * interval_secs) as u64;
         entry.tx_bytes += (tx_kbps * 1024.0 * interval_secs) as u64;
     }
+
+    // Always flush remaining in-memory counts on shutdown
+    let _ = child.kill();
+    if let Err(e) = usage::save_usage(&history) {
+        eprintln!("Failed to flush usage on shutdown: {e}");
+    }
 }
 
-pub fn install_systemd_service(interface: &str) -> std::io::Result<()> {
+pub fn install_systemd_service(interface: &str) -> io::Result<()> {
     let exe_path = std::env::current_exe()?;
     let service_content = format!(
         "[Unit]\n\
@@ -94,10 +119,29 @@ pub fn install_systemd_service(interface: &str) -> std::io::Result<()> {
         exe_path.display()
     );
 
-    std::fs::write("/etc/systemd/system/avnm-usage.service", service_content)?;
-
-    crate::backend::command::run_command("systemctl", &["daemon-reload"])?;
-    crate::backend::command::run_command("systemctl", &["enable", "--now", "avnm-usage.service"])?;
+    fs::write(SERVICE_PATH, service_content)?;
+    run_command("systemctl", &["daemon-reload"])?;
+    run_command("systemctl", &["enable", "--now", SERVICE_NAME])?;
 
     Ok(())
+}
+
+pub fn uninstall_systemd_service() -> io::Result<()> {
+    // Stop and disable if present (ignore errors if already stopped/disabled)
+    let _ = run_command("systemctl", &["disable", "--now", SERVICE_NAME]);
+
+    if Path::new(SERVICE_PATH).exists() {
+        fs::remove_file(SERVICE_PATH)?;
+    }
+
+    run_command("systemctl", &["daemon-reload"])?;
+    Ok(())
+}
+
+pub fn is_service_active() -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", SERVICE_NAME])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }

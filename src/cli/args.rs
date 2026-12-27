@@ -81,6 +81,9 @@ pub enum Commands {
         /// Install and enable the background systemd tracking service (requires sudo)
         #[arg(long)]
         install_service: bool,
+
+        #[arg(long)]
+        uninstall_service: bool,
     },
 
     /// Run health checks

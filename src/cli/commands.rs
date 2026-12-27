@@ -1,7 +1,11 @@
 use crate::{
-    backend, cli::{
-        args::{Commands, DeviceCommands, HotspotCommands, WifiCommands}, interactive, output,
-    }, network::{self, InterfaceKind, OperationalState}, storage,
+    backend,
+    cli::{
+        args::{Commands, DeviceCommands, HotspotCommands, WifiCommands},
+        interactive, output,
+    },
+    network::{self, InterfaceKind, OperationalState},
+    storage,
 };
 
 pub fn run(command: Commands) {
@@ -58,7 +62,8 @@ pub fn run(command: Commands) {
             month,
             daemon,
             install_service,
-        } => handle_usage(today, month, daemon, install_service),
+            uninstall_service,
+        } => handle_usage(today, month, daemon, install_service, uninstall_service),
     }
 }
 
@@ -164,7 +169,14 @@ fn handle_status() {
 }
 
 fn handle_doctor() {
-    let tools = ["nmcli", "iw", "wpa_supplicant", "hostapd", "dnsmasq"];
+    let tools = [
+        "nethogs",
+        "nmcli",
+        "iw",
+        "wpa_supplicant",
+        "hostapd",
+        "dnsmasq",
+    ];
 
     match backend::linux::iw::check_ap_sta_support() {
         Ok(true) => println!("[OK]      AP + STA (simultaneous Wi-Fi + Hotspot) supported"),
@@ -178,6 +190,14 @@ fn handle_doctor() {
         } else {
             println!("[MISSING] {tool}");
         }
+    }
+
+    if crate::usage::daemon::is_service_active() {
+        println!("[OK]      avnm-usage.service is active");
+    } else {
+        println!(
+            "[INFO]    avnm-usage.service is not active (run: sudo avnm usage --install-service)"
+        );
     }
 }
 
@@ -352,7 +372,23 @@ fn handle_hotspot_status() {
     }
 }
 
-fn handle_usage(today: bool, month: bool, daemon: bool, install_service: bool) {
+fn handle_usage(
+    today: bool,
+    month: bool,
+    daemon: bool,
+    install_service: bool,
+    uninstall_service: bool,
+) {
+    if uninstall_service {
+        match crate::usage::daemon::uninstall_systemd_service() {
+            Ok(()) => println!("Stopped and removed avnm-usage.service."),
+            Err(error) => {
+                eprintln!("Failed to uninstall service (try running with sudo): {error}");
+            }
+        }
+        return;
+    }
+
     if daemon {
         let iface = std::env::var("AVNM_INTERFACE")
             .ok()
