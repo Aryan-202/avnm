@@ -348,6 +348,16 @@ fn handle_hotspot_status() {
 }
 
 fn handle_usage(today_only: bool, month_only: bool) {
+    if !today_only && !month_only {
+        let Some(iface) = resolve_wifi_interface() else {
+            return;
+        };
+        if let Err(error) = crate::tui::usage_dashboard::run_usage_dashboard(&iface) {
+            eprintln!("Usage dashboard error: {error}");
+        }
+        return;
+    }
+
     let interfaces = match network::list_interfaces() {
         Ok(list) => list,
         Err(error) => {
@@ -367,11 +377,7 @@ fn handle_usage(today_only: bool, month_only: bool) {
 
     if today_only {
         print_row("Today", &summary.today);
-    } else if month_only {
-        print_row("Month", &summary.month);
     } else {
-        print_row("Today", &summary.today);
         print_row("Month", &summary.month);
-        print_row("All-time", &summary.total);
     }
 }
