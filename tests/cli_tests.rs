@@ -46,6 +46,39 @@ fn test_wifi_commands() {
     let connect = Cli::try_parse_from(["avnm", "wifi", "connect"]).expect("should parse");
     let connect_with_ssid =
         Cli::try_parse_from(["avnm", "wifi", "connect", "someone's-wifi"]).expect("should parse");
+    let interactive = Cli::try_parse_from(["avnm", "wifi", "interactive"]).expect("should parse");
+    let disconnect = Cli::try_parse_from(["avnm", "wifi", "disconnect"]).expect("should parse");
+    let saved = Cli::try_parse_from(["avnm", "wifi", "saved"]).expect("should parse");
+    let forget_with_ssid = Cli::try_parse_from(["avnm", "wifi", "forget", "someone's-wifi"]).expect("should parse");
+
+    assert!(matches!(
+        forget_with_ssid.command,
+        Some(Commands::Wifi {  
+            command: WifiCommands::Forget { ssid: s }
+        })
+        if s == "someone's-wifi"
+    ));
+
+    assert!(matches!(
+        saved.command,
+        Some(Commands::Wifi {  
+            command: WifiCommands::Saved
+        })
+    ));
+
+    assert!(matches!(
+        disconnect.command,
+        Some(Commands::Wifi {  
+            command: WifiCommands::Disconnect
+        })
+    ));
+
+    assert!(matches!(
+        interactive.command,
+        Some(Commands::Wifi { 
+            command: WifiCommands::Interactive
+        })
+    ));
 
     assert!(matches!(
         connect_with_ssid.command,
