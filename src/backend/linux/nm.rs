@@ -52,9 +52,9 @@ pub fn connect_wifi(interface: &str, ssid: &str, password: &str) -> Result<(), i
     if output.contains("successfully activated") {
         Ok(())
     } else {
-        Err(io::Error::other(
-            format!("Unexpected nmcli output: {output}"),
-        ))
+        Err(io::Error::other(format!(
+            "Unexpected nmcli output: {output}"
+        )))
     }
 }
 
@@ -82,9 +82,9 @@ pub fn disconnect(interface: &str) -> Result<(), io::Error> {
     if output.contains("successfully disconnected") {
         Ok(())
     } else {
-        Err(io::Error::other(
-            format!("Unexpected nmcli output: {output}"),
-        ))
+        Err(io::Error::other(format!(
+            "Unexpected nmcli output: {output}"
+        )))
     }
 }
 
@@ -231,9 +231,7 @@ pub fn connect_saved_wifi(interface: &str, ssid: &str) -> Result<(), io::Error> 
     if output.contains("successfully activated") {
         Ok(())
     } else {
-        Err(io::Error::other(
-            format!("Unexpected output: {output}"),
-        ))
+        Err(io::Error::other(format!("Unexpected output: {output}")))
     }
 }
 
@@ -268,9 +266,9 @@ pub fn start_hotspot(interface: &str, ssid: &str, password: &str) -> Result<(), 
     if output.contains("successfully activated") {
         Ok(())
     } else {
-        Err(io::Error::other(
-            format!("Unexpected nmcli output: {output}"),
-        ))
+        Err(io::Error::other(format!(
+            "Unexpected nmcli output: {output}"
+        )))
     }
 }
 
