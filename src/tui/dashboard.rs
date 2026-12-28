@@ -139,12 +139,14 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
     // Background Wi-Fi scanner thread
     let (wifi_tx, wifi_rx) = mpsc::channel::<Result<Vec<ScannedNetwork>, String>>();
     let wifi_iface = interface.to_string();
-    thread::spawn(move || loop {
-        let res = nm::live_wifi_scan(&wifi_iface).map_err(|e| e.to_string());
-        if wifi_tx.send(res).is_err() {
-            break;
+    thread::spawn(move || {
+        loop {
+            let res = nm::live_wifi_scan(&wifi_iface).map_err(|e| e.to_string());
+            if wifi_tx.send(res).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_secs(4));
         }
-        thread::sleep(Duration::from_secs(4));
     });
 
     // Background nethogs stream
@@ -202,7 +204,10 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                             .and_then(|s| networks.iter().position(|n| n.ssid == s))
                             .unwrap_or(0);
                         wifi_state.select(Some(new_idx));
-                        wifi_status = format!("{} networks on {interface} | Enter to connect", networks.len());
+                        wifi_status = format!(
+                            "{} networks on {interface} | Enter to connect",
+                            networks.len()
+                        );
                     }
                 }
                 Err(e) => wifi_status = format!("Scan error: {e}"),
@@ -306,15 +311,17 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                     }
                     KeyCode::Down | KeyCode::Char('j') if tab == ActiveTab::Wifi => {
                         if !networks.is_empty() {
-                            let i = wifi_state.selected().map_or(0, |i| (i + 1) % networks.len());
+                            let i = wifi_state
+                                .selected()
+                                .map_or(0, |i| (i + 1) % networks.len());
                             wifi_state.select(Some(i));
                         }
                     }
                     KeyCode::Up | KeyCode::Char('k') if tab == ActiveTab::Wifi => {
                         if !networks.is_empty() {
-                            let i = wifi_state.selected().map_or(0, |i| {
-                                if i == 0 { networks.len() - 1 } else { i - 1 }
-                            });
+                            let i = wifi_state
+                                .selected()
+                                .map_or(0, |i| if i == 0 { networks.len() - 1 } else { i - 1 });
                             wifi_state.select(Some(i));
                         }
                     }
@@ -378,8 +385,11 @@ fn render_status(
         ));
     }
 
-    let para = Paragraph::new(lines.join("\n"))
-        .block(Block::default().title(" Network Status ").borders(Borders::ALL));
+    let para = Paragraph::new(lines.join("\n")).block(
+        Block::default()
+            .title(" Network Status ")
+            .borders(Borders::ALL),
+    );
     frame.render_widget(para, area);
 }
 
@@ -410,7 +420,11 @@ fn render_wifi(
         .collect();
 
     let list = List::new(items)
-        .block(Block::default().title(" Live Wi-Fi Scanner ").borders(Borders::ALL))
+        .block(
+            Block::default()
+                .title(" Live Wi-Fi Scanner ")
+                .borders(Borders::ALL),
+        )
         .highlight_style(
             Style::default()
                 .fg(Color::Black)
@@ -420,8 +434,11 @@ fn render_wifi(
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], state);
 
-    let bar = Paragraph::new(status)
-        .block(Block::default().title(" Scanner Status ").borders(Borders::ALL));
+    let bar = Paragraph::new(status).block(
+        Block::default()
+            .title(" Scanner Status ")
+            .borders(Borders::ALL),
+    );
     frame.render_widget(bar, chunks[1]);
 }
 
@@ -464,7 +481,10 @@ fn render_live_usage(
         Sparkline::default()
             .block(
                 Block::default()
-                    .title(format!(" ↓ Download ({}/s) ", output::format_bytes(rx_speed)))
+                    .title(format!(
+                        " ↓ Download ({}/s) ",
+                        output::format_bytes(rx_speed)
+                    ))
                     .borders(Borders::ALL),
             )
             .data(rx_vec)

@@ -45,14 +45,7 @@ pub fn connect_wifi(interface: &str, ssid: &str, password: &str) -> Result<(), i
     let output = run_command(
         "nmcli",
         &[
-            "dev",
-            "wifi",
-            "connect",
-            ssid,
-            "password",
-            password,
-            "ifname",
-            interface,
+            "dev", "wifi", "connect", ssid, "password", password, "ifname", interface,
         ],
     )?;
 
@@ -234,13 +227,16 @@ pub fn forget_wifi(ssid: &str) -> Result<(), io::Error> {
 /// # Side Effects
 ///
 /// Spawns `nmcli connection up` and modifies active NetworkManager connections.
-pub fn connect_saved_wifi(interface: &str, ssid: &str) ->Result<(), io::Error> {
+pub fn connect_saved_wifi(interface: &str, ssid: &str) -> Result<(), io::Error> {
     let output = run_command("nmcli", &["connection", "up", ssid, "ifname", interface])?;
 
     if output.contains("successfully activated") {
         Ok(())
     } else {
-        Err(io::Error::new(io::ErrorKind::Other, format!("Unexpected output: {output}")))
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("Unexpected output: {output}"),
+        ))
     }
 }
 
@@ -268,15 +264,7 @@ pub fn start_hotspot(interface: &str, ssid: &str, password: &str) -> Result<(), 
     let output = run_command(
         "nmcli",
         &[
-            "dev",
-            "wifi",
-            "hotspot",
-            "ifname",
-            interface,
-            "ssid",
-            ssid,
-            "password",
-            password,
+            "dev", "wifi", "hotspot", "ifname", interface, "ssid", ssid, "password", password,
         ],
     )?;
 

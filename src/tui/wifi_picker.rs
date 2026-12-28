@@ -2,12 +2,7 @@
 //!
 //! Exports [`crate::tui::wifi_picker::pick_wifi_live`].
 
-use std::{
-    io,
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
+use std::{io, sync::mpsc, thread, time::Duration};
 
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
@@ -128,7 +123,11 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
                 .collect();
 
             let list = List::new(items)
-                .block(Block::default().title(" avnm — Live Wi-Fi Scanner ").borders(Borders::ALL))
+                .block(
+                    Block::default()
+                        .title(" avnm — Live Wi-Fi Scanner ")
+                        .borders(Borders::ALL),
+                )
                 .highlight_style(
                     Style::default()
                         .fg(Color::Black)
@@ -161,9 +160,9 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
                         if !networks.is_empty() {
-                            let i = state.selected().map_or(0, |i| {
-                                if i == 0 { networks.len() - 1 } else { i - 1 }
-                            });
+                            let i = state
+                                .selected()
+                                .map_or(0, |i| if i == 0 { networks.len() - 1 } else { i - 1 });
                             state.select(Some(i));
                         }
                     }

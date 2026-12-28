@@ -3,8 +3,8 @@
 //! Exports [`crate::storage::settings::Settings`], [`crate::storage::settings::load_settings`],
 //! and [`crate::storage::settings::save_wifi_interface_preference`].
 
+use serde::{Deserialize, Serialize};
 use std::{env, fs, io, path::PathBuf};
-use serde::{Serialize, Deserialize};
 
 /// Resolves the path to `avnm/settings.toml` under `XDG_CONFIG_HOME` or `$HOME/.config`.
 ///
@@ -19,9 +19,10 @@ use serde::{Serialize, Deserialize};
 fn settings_path() -> io::Result<PathBuf> {
     let config_dir = match env::var_os("XDG_CONFIG_HOME") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("HOME").ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "HOME is not set")
-        })?)
+        None => PathBuf::from(
+            env::var_os("HOME")
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?,
+        )
         .join(".config"),
     };
 
@@ -32,7 +33,7 @@ fn settings_path() -> io::Result<PathBuf> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
     /// Preferred default Wi-Fi interface name, if configured.
-    pub wifi_interface: Option<String>
+    pub wifi_interface: Option<String>,
 }
 
 /// Loads user settings from `settings.toml`.

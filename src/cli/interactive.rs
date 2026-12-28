@@ -10,7 +10,6 @@ use dialoguer::{Password, Select, theme::ColorfulTheme};
 
 use crate::backend::linux::nm::ScannedNetwork;
 
-
 /// Prompts the user to choose a default Wi-Fi interface when multiple interfaces exist.
 ///
 /// Returns `Ok(None)` when `interfaces` is empty and `Ok(Some(interfaces[0]))` immediately without
@@ -31,19 +30,21 @@ use crate::backend::linux::nm::ScannedNetwork;
 /// # Side Effects
 ///
 /// Displays an interactive selection menu on the terminal when more than one interface is given.
-pub fn prompt_user_to_select_default_wifi_interface(interfaces: &[String]) -> io::Result<Option<String>> {
+pub fn prompt_user_to_select_default_wifi_interface(
+    interfaces: &[String],
+) -> io::Result<Option<String>> {
     match interfaces.len() {
         0 => Ok(None),
         1 => Ok(Some(interfaces[0].clone())),
         _ => {
             let selection = Select::with_theme(&ColorfulTheme::default())
-            .with_prompt("Select default wifi interface")
-            .items(interfaces)
-            .default(0)
-            .interact()
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                .with_prompt("Select default wifi interface")
+                .items(interfaces)
+                .default(0)
+                .interact()
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
 
-        Ok(Some(interfaces[selection].clone()))
+            Ok(Some(interfaces[selection].clone()))
         }
     }
 }

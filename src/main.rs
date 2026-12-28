@@ -4,7 +4,7 @@
 //! [`avnm::cli::commands::run`] when a subcommand is given or to
 //! [`avnm::cli::commands::handle_dashboard`] to launch the interactive dashboard.
 
-use avnm::cli::{args::Cli};
+use avnm::cli::args::Cli;
 use clap::Parser;
 
 /// Parses CLI arguments and executes the selected subcommand or default dashboard.

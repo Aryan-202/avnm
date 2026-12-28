@@ -5,7 +5,7 @@
 
 /// Wrapper around the `iw` wireless configuration utility.
 pub mod iw;
-/// Wrapper around NetworkManager's `nmcli` command-line client.
-pub mod nm;
 /// Streaming wrapper around `nethogs` for per-process bandwidth usage.
 pub mod nethogs;
+/// Wrapper around NetworkManager's `nmcli` command-line client.
+pub mod nm;

@@ -12,9 +12,9 @@ pub mod cli;
 pub mod network;
 /// Persistent TOML storage for settings and usage history.
 pub mod storage;
-/// Wireless access point data types.
-pub mod wifi;
 /// Terminal user interfaces built with `ratatui` and `crossterm`.
 pub mod tui;
 /// Network data usage aggregation and background collector daemon.
 pub mod usage;
+/// Wireless access point data types.
+pub mod wifi;

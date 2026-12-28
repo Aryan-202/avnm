@@ -2,13 +2,7 @@
 //!
 //! Exports [`crate::tui::usage_dashboard::run_usage_dashboard`].
 
-use std::{
-    collections::VecDeque,
-    io,
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
+use std::{collections::VecDeque, io, sync::mpsc, thread, time::Duration};
 
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
@@ -118,7 +112,10 @@ pub fn run_usage_dashboard(interface: &str) -> io::Result<()> {
             let rx_spark = Sparkline::default()
                 .block(
                     Block::default()
-                        .title(format!(" ↓ Download ({}/s) ", output::format_bytes(rx_speed)))
+                        .title(format!(
+                            " ↓ Download ({}/s) ",
+                            output::format_bytes(rx_speed)
+                        ))
                         .borders(Borders::ALL),
                 )
                 .data(&rx_vec)

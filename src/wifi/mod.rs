@@ -14,4 +14,3 @@ pub struct AccessPoint {
     /// Operating channel frequency in MHz, if present and parseable.
     pub frequency_mhz: Option<u32>,
 }
-
