@@ -18,6 +18,7 @@ pub struct ByteCounters {
 
 /// Persisted usage history stored in `/var/lib/avnm/usage.toml`.
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UsageHistory {
     /// Last raw kernel counters per interface
     pub last_snapshot: BTreeMap<String, ByteCounters>,
