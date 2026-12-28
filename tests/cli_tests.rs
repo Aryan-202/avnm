@@ -102,7 +102,7 @@ fn test_wifi_commands() {
     assert!(matches!(
         scan.command,
         Some(Commands::Wifi {
-            command: WifiCommands::Scan { .. }
+            command: WifiCommands::Scan
         })
     ));
 

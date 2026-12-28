@@ -42,7 +42,7 @@ pub fn prompt_user_to_select_default_wifi_interface(
                 .items(interfaces)
                 .default(0)
                 .interact()
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                .map_err(io::Error::other)?;
 
             Ok(Some(interfaces[selection].clone()))
         }
@@ -70,7 +70,7 @@ pub fn prompt_wifi_password(ssid: &str) -> io::Result<String> {
     Password::with_theme(&ColorfulTheme::default())
         .with_prompt(format!("Enter password for '{ssid}'"))
         .interact()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+        .map_err(io::Error::other)
 }
 
 /// Prompts the user to select a Wi-Fi network from a list of scan results.
@@ -108,7 +108,7 @@ pub fn select_wifi_network(networks: &[ScannedNetwork]) -> io::Result<String> {
         .items(&items)
         .default(0)
         .interact()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
 
     Ok(networks[choice].ssid.clone())
 }

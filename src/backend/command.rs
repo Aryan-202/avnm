@@ -53,8 +53,7 @@ pub fn run_command(program: &str, args: &[&str]) -> Result<String, io::Error> {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(io::Error::new(
-            io::ErrorKind::Other,
+        Err(io::Error::other(
             format!("{program} failed: {stderr}"),
         ))
     }
