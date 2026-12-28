@@ -1,6 +1,4 @@
-use avnm::cli::{
-    args::{Cli, Commands, DeviceCommands, WifiCommands},
-};
+use avnm::cli::args::{Cli, Commands, DeviceCommands, WifiCommands};
 
 use clap::Parser;
 
@@ -45,6 +43,26 @@ fn test_usage_flags() {
 #[test]
 fn test_wifi_commands() {
     let scan = Cli::try_parse_from(["avnm", "wifi", "scan"]).expect("should parse");
+    let connect = Cli::try_parse_from(["avnm", "wifi", "connect"]).expect("should parse");
+    let connect_with_ssid =
+        Cli::try_parse_from(["avnm", "wifi", "connect", "someone's-wifi"]).expect("should parse");
+
+    assert!(matches!(
+        connect_with_ssid.command,
+        Some(Commands::Wifi {
+            command: WifiCommands::Connect {
+                ssid: Some(s)
+            }
+        })
+        if s == "someone's-wifi"
+    ));
+
+    assert!(matches!(
+        connect.command,
+        Some(Commands::Wifi {
+            command: WifiCommands::Connect { ssid: None }
+        })
+    ));
 
     assert!(matches!(
         scan.command,
