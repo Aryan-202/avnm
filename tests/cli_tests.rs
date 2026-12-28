@@ -50,6 +50,7 @@ fn test_wifi_commands() {
     let disconnect = Cli::try_parse_from(["avnm", "wifi", "disconnect"]).expect("should parse");
     let saved = Cli::try_parse_from(["avnm", "wifi", "saved"]).expect("should parse");
     let forget_with_ssid = Cli::try_parse_from(["avnm", "wifi", "forget", "someone's-wifi"]).expect("should parse");
+    let scan_connect = Cli::try_parse_from(["avnm", "wifi", "scan-connect"]).expect("should parse");
 
     assert!(matches!(
         forget_with_ssid.command,
@@ -103,16 +104,35 @@ fn test_wifi_commands() {
             command: WifiCommands::Scan { .. }
         })
     ));
+
+    assert!(matches!(
+        scan_connect.command,
+        Some(Commands::Wifi { 
+            command: WifiCommands::Interactive
+        })
+    ));
 }
 
 #[test]
 fn test_device_commands() {
-    let cli = Cli::try_parse_from(["avnm", "device", "list"]).expect("should parse");
+    let list = Cli::try_parse_from(["avnm", "device", "list"]).expect("should parse");
+    let device = Cli::try_parse_from(["avnm", "device"]);
+
+    assert!(device.is_err());
 
     assert!(matches!(
-        cli.command,
+        list.command,
         Some(Commands::Device {
             command: DeviceCommands::List
         })
     ));
+}
+
+#[test]
+fn test_top_level_commands() {
+    let status = Cli::try_parse_from(["avnm", "status"]).expect("should parse");
+    let doctor = Cli::try_parse_from(["avnm", "doctor"]).expect("should parse");
+
+    assert!(matches!(status.command, Some(Commands::Status { .. })));
+    assert!(matches!(doctor.command, Some(Commands::Doctor { .. })));
 }
