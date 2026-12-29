@@ -1,6 +1,6 @@
 [package]
 name = "avnm"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "A fast CLI tool written in Rust for managing your network"
 license = "MIT"
@@ -17,3 +17,16 @@ if-addrs = "0.16.0"
 ratatui = "0.30.2"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
+
+[package.metadata.deb]
+maintainer = "Aryan Vishwakarma <aryanvishwakarma275@gmail.com>"
+copyright = "2026, Aryan Vishwakarma"
+license-file = ["LICENSE", "4"]
+depends = "$auto, network-manager, iw"
+recommends = "nethogs"
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/avnm", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/avnm/README.md", "644"],
+]

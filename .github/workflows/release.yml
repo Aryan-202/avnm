@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package tarball + checksum
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          tar -czf "avnm-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C target/release avnm
+          sha256sum "avnm-${TAG}-x86_64-unknown-linux-gnu.tar.gz" > "avnm-${TAG}-x86_64-unknown-linux-gnu.tar.gz.sha256"
+
+      - name: Build .deb package
+        run: cargo deb --no-build
+
+      - name: Upload GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            avnm-*.tar.gz
+            avnm-*.tar.gz.sha256
+            target/debian/*.deb
+
+      - name: Generate APT repository metadata
+        run: |
+          sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils
+          mkdir -p apt-repo/pool/main apt-repo/dists/stable/main/binary-amd64
+          cp target/debian/*.deb apt-repo/pool/main/
+          cd apt-repo
+          dpkg-scanpackages --multiversion pool/ > dists/stable/main/binary-amd64/Packages
+          gzip -k -f dists/stable/main/binary-amd64/Packages
+          apt-ftparchive release dists/stable > dists/stable/Release
+
+      - name: Deploy APT repo to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./apt-repo
+          keep_files: true
