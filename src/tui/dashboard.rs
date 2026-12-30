@@ -3,7 +3,6 @@
 //! Exports [`crate::tui::dashboard::DashboardAction`] and [`crate::tui::dashboard::run_dashboard`].
 
 use std::{
-    collections::VecDeque,
     io,
     sync::mpsc,
     thread,
@@ -11,20 +10,13 @@ use std::{
 };
 
 use chrono::Local;
-use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
-    execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
-};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
-    Frame, Terminal,
-    backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
-    widgets::{
-        Bar, BarChart, BarGroup, Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row,
-        Sparkline, Table, Tabs,
-    },
+    Frame,
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState},
 };
 
 use crate::{
@@ -36,44 +28,40 @@ use crate::{
         },
     },
     cli::output,
-    network,
-    storage::usage,
+    network::{self, interface::OperationalState},
+    tui::{
+        theme,
+        widgets::{
+            self, MonthlySnapshot, TerminalSession, ThroughputHistory, render_active_apps_table,
+            render_braille_graph, render_dual_braille_graph, render_keybind_bar,
+            render_monthly_apps_panel, render_spinner_status_bar, render_wifi_table,
+        },
+    },
 };
-
-/// Number of one-second samples retained for live download and upload sparklines.
-const HISTORY_LEN: usize = 60;
 
 /// Tabs available inside the main dashboard TUI.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum ActiveTab {
-    /// Overview of the active Wi-Fi interface, current speed, and all interfaces.
+    /// Overview of the active Wi-Fi interface, live throughput, and all interfaces.
     Status = 0,
-    /// Interactive live Wi-Fi scanner list.
+    /// Interactive live Wi-Fi scanner table.
     Wifi = 1,
-    /// Real-time sparklines and per-application bandwidth table.
+    /// Real-time Braille graphs and per-application bandwidth table.
     LiveUsage = 2,
-    /// Bar chart of top applications by monthly usage.
+    /// Proportional horizontal bars of top applications by monthly usage.
     MonthlyUsage = 3,
 }
 
 impl ActiveTab {
-    /// Display titles rendered in the dashboard tab bar, ordered by tab index.
-    const TITLES: [&'static str; 4] = [
-        " 1: Status ",
-        " 2: Wi-Fi ",
-        " 3: Live Usage ",
-        " 4: Monthly Usage ",
+    /// Compact tab pill definitions `(key, label)` rendered in the header.
+    const PILLS: [(&'static str, &'static str); 4] = [
+        ("1", "Status"),
+        ("2", "Wi-Fi"),
+        ("3", "Live"),
+        ("4", "Monthly"),
     ];
 
     /// Maps an arbitrary index modulo 4 to its corresponding [`ActiveTab`].
-    ///
-    /// # Arguments
-    ///
-    /// * `idx` - Tab index wrapped using `idx % 4`.
-    ///
-    /// # Returns
-    ///
-    /// The matching [`ActiveTab`] variant.
     fn from_index(idx: usize) -> Self {
         match idx % 4 {
             0 => Self::Status,
@@ -106,14 +94,15 @@ pub enum DashboardAction {
 
 /// Runs the main tabbed `avnm` terminal dashboard until the user quits or picks a Wi-Fi network.
 ///
-/// Spawns a background thread that runs [`nm::live_wifi_scan`] every 4 seconds and, when `nethogs`
-/// is installed, another thread running [`nethogs::stream_per_app_usage`]. Refreshes interface
-/// counters and sparkline histories once per second, reloads monthly application data when
-/// switching to `ActiveTab::MonthlyUsage`, and polls keyboard events every 100 milliseconds.
+/// Spawns a background thread that runs [`nm::live_wifi_scan`] every 4 seconds (or immediately
+/// when `r` is pressed on the Wi-Fi tab) and, when `nethogs` is installed, another thread running
+/// [`nethogs::stream_per_app_usage`]. Refreshes interface counters and Braille throughput graphs
+/// once per second, reloads monthly application data when switching to `ActiveTab::MonthlyUsage`
+/// (or pressing `r`), and polls keyboard events every 100 milliseconds.
 ///
 /// Key bindings: `Tab`/`Right`/`l` and `BackTab`/`Left`/`h` cycle tabs; `1`-`4` jump directly to
 /// a tab; `Up`/`k` and `Down`/`j` move selection on the Wi-Fi tab; `Enter` selects the
-/// highlighted Wi-Fi SSID; `q`/`Esc` quits.
+/// highlighted Wi-Fi SSID; `r` refreshes the active view; `q`/`Esc` quits.
 ///
 /// # Arguments
 ///
@@ -136,8 +125,9 @@ pub enum DashboardAction {
 /// and `/var/lib/avnm/usage.toml`, and switches the terminal into raw mode and alternate screen
 /// before restoring it on exit.
 pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
-    // Background Wi-Fi scanner thread
+    // Background Wi-Fi scanner thread (supports manual rescan trigger via rescan_tx)
     let (wifi_tx, wifi_rx) = mpsc::channel::<Result<Vec<ScannedNetwork>, String>>();
+    let (rescan_tx, rescan_rx) = mpsc::channel::<()>();
     let wifi_iface = interface.to_string();
     thread::spawn(move || {
         loop {
@@ -145,13 +135,17 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
             if wifi_tx.send(res).is_err() {
                 break;
             }
-            thread::sleep(Duration::from_secs(4));
+            match rescan_rx.recv_timeout(Duration::from_secs(4)) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
 
     // Background nethogs stream
     let (app_tx, app_rx) = mpsc::channel::<Vec<AppUsage>>();
     let has_nethogs = command_exists("nethogs");
+    let root = widgets::is_root();
     if has_nethogs {
         let nh_iface = interface.to_string();
         thread::spawn(move || {
@@ -162,29 +156,23 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
     // Shared app state
     let mut tab = ActiveTab::Status;
     let mut networks: Vec<ScannedNetwork> = Vec::new();
-    let mut wifi_state = ListState::default();
+    let mut wifi_state = TableState::default();
     let mut wifi_status = format!("Scanning on {interface}...");
+    let mut wifi_is_error = false;
+    let mut spinner_tick = 0usize;
 
-    let mut rx_history: VecDeque<u64> = VecDeque::from(vec![0; HISTORY_LEN]);
-    let mut tx_history: VecDeque<u64> = VecDeque::from(vec![0; HISTORY_LEN]);
-    let mut rx_speed = 0u64;
-    let mut tx_speed = 0u64;
+    let mut history = ThroughputHistory::new();
     let mut apps: Vec<AppUsage> = Vec::new();
     let (mut prev_rx, mut prev_tx) = read_iface_bytes(interface);
 
     let month_key = Local::now().format("%Y-%m").to_string();
-    let mut monthly_apps = load_monthly_apps(&month_key);
+    let mut monthly = widgets::load_monthly_snapshot(&month_key);
     let mut interfaces = network::list_interfaces().unwrap_or_default();
 
     let mut last_tick = Instant::now();
     let mut action = DashboardAction::Quit;
 
-    // Terminal setup
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut session = TerminalSession::enter()?;
 
     loop {
         // Pull background Wi-Fi scan updates
@@ -196,21 +184,23 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                         .and_then(|i| networks.get(i))
                         .map(|n| n.ssid.clone());
                     networks = list;
+                    wifi_is_error = false;
                     if networks.is_empty() {
                         wifi_state.select(None);
-                        wifi_status = "No networks found. Still scanning...".to_string();
+                        wifi_status =
+                            format!("No networks found on {interface}. Still scanning...");
                     } else {
                         let new_idx = prev_ssid
                             .and_then(|s| networks.iter().position(|n| n.ssid == s))
                             .unwrap_or(0);
                         wifi_state.select(Some(new_idx));
-                        wifi_status = format!(
-                            "{} networks on {interface} | Enter to connect",
-                            networks.len()
-                        );
+                        wifi_status = format!("{} networks on {interface}", networks.len());
                     }
                 }
-                Err(e) => wifi_status = format!("Scan error: {e}"),
+                Err(e) => {
+                    wifi_is_error = true;
+                    wifi_status = format!("Scan error: {e}");
+                }
             }
         }
 
@@ -230,58 +220,99 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                 .map(|i| (i.rx_bytes.unwrap_or(0), i.tx_bytes.unwrap_or(0)))
                 .unwrap_or((prev_rx, prev_tx));
 
-            rx_speed = curr_rx.saturating_sub(prev_rx);
-            tx_speed = curr_tx.saturating_sub(prev_tx);
+            let rx_delta = curr_rx.saturating_sub(prev_rx);
+            let tx_delta = curr_tx.saturating_sub(prev_tx);
             prev_rx = curr_rx;
             prev_tx = curr_tx;
 
-            rx_history.pop_front();
-            rx_history.push_back(rx_speed);
-            tx_history.pop_front();
-            tx_history.push_back(tx_speed);
+            history.push(rx_delta, tx_delta);
         }
 
-        // Draw frame
-        let rx_vec: Vec<u64> = rx_history.iter().copied().collect();
-        let tx_vec: Vec<u64> = tx_history.iter().copied().collect();
+        let rx_vec = history.rx_samples();
+        let tx_vec = history.tx_samples();
+        let clock = Local::now().format("%H:%M:%S").to_string();
+        let active_state = interfaces
+            .iter()
+            .find(|i| i.name == interface)
+            .map(|i| &i.state)
+            .unwrap_or(&OperationalState::Unknown);
+        let (nh_label, nh_color) = widgets::nethogs_badge(has_nethogs, root, !apps.is_empty());
 
-        terminal.draw(|frame| {
+        session.terminal.draw(|frame| {
+            let area = frame.area();
+            widgets::fill_background(frame, area);
+
+            let header_height = if area.width >= 112 { 3 } else { 4 };
             let layout = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(3), // Tabs bar
-                    Constraint::Min(10),   // Active tab body
-                    Constraint::Length(3), // Footer
+                    Constraint::Length(header_height),
+                    Constraint::Min(10),
+                    Constraint::Length(1),
                 ])
-                .split(frame.area());
+                .split(area);
 
-            let tabs = Tabs::new(ActiveTab::TITLES)
-                .block(Block::default().title(" avnm ").borders(Borders::ALL))
-                .select(tab as usize)
-                .style(Style::default().fg(Color::White))
-                .highlight_style(
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                );
-            frame.render_widget(tabs, layout[0]);
+            render_header(
+                frame,
+                layout[0],
+                interface,
+                active_state,
+                tab,
+                &clock,
+                history.rx_speed,
+                history.tx_speed,
+                nh_label,
+                nh_color,
+            );
 
             match tab {
-                ActiveTab::Status => render_status(frame, layout[1], interface, &interfaces, rx_speed, tx_speed),
-                ActiveTab::Wifi => render_wifi(frame, layout[1], &networks, &mut wifi_state, &wifi_status),
-                ActiveTab::LiveUsage => {
-                    render_live_usage(frame, layout[1], interface, &rx_vec, &tx_vec, rx_speed, tx_speed, &apps, has_nethogs)
+                ActiveTab::Status => render_status(
+                    frame,
+                    layout[1],
+                    interface,
+                    &interfaces,
+                    &rx_vec,
+                    &tx_vec,
+                    &history,
+                ),
+                ActiveTab::Wifi => render_wifi(
+                    frame,
+                    layout[1],
+                    &networks,
+                    &mut wifi_state,
+                    &wifi_status,
+                    wifi_is_error,
+                    spinner_tick,
+                ),
+                ActiveTab::LiveUsage => render_live_usage(
+                    frame,
+                    layout[1],
+                    interface,
+                    &rx_vec,
+                    &tx_vec,
+                    &history,
+                    &apps,
+                    has_nethogs,
+                ),
+                ActiveTab::MonthlyUsage => {
+                    render_monthly_usage(frame, layout[1], &month_key, &monthly)
                 }
-                ActiveTab::MonthlyUsage => render_monthly_usage(frame, layout[1], &month_key, &monthly_apps),
             }
 
-            let footer = Paragraph::new("Tab / ← / → (or 1-4): Switch Tab  |  ↑/↓: Move  |  Enter: Connect (Wi-Fi)  |  q: Quit")
-                .block(Block::default().borders(Borders::ALL));
-            frame.render_widget(footer, layout[2]);
+            render_keybind_bar(
+                frame,
+                layout[2],
+                &[
+                    ("Tab/1-4", "Switch"),
+                    ("↑/↓", "Select"),
+                    ("Enter", "Connect"),
+                    ("r", "Refresh"),
+                    ("q", "Quit"),
+                ],
+            );
         })?;
 
-        // Poll keyboard events (100ms keeps tabs & background updates snappy)
+        // Poll keyboard events (100ms keeps tabs, spinner, & background updates snappy)
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Press {
@@ -293,13 +324,13 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                         tab = tab.next();
                         if tab == ActiveTab::MonthlyUsage {
-                            monthly_apps = load_monthly_apps(&month_key);
+                            monthly = widgets::load_monthly_snapshot(&month_key);
                         }
                     }
                     KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
                         tab = tab.prev();
                         if tab == ActiveTab::MonthlyUsage {
-                            monthly_apps = load_monthly_apps(&month_key);
+                            monthly = widgets::load_monthly_snapshot(&month_key);
                         }
                     }
                     KeyCode::Char('1') => tab = ActiveTab::Status,
@@ -307,8 +338,21 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                     KeyCode::Char('3') => tab = ActiveTab::LiveUsage,
                     KeyCode::Char('4') => {
                         tab = ActiveTab::MonthlyUsage;
-                        monthly_apps = load_monthly_apps(&month_key);
+                        monthly = widgets::load_monthly_snapshot(&month_key);
                     }
+                    KeyCode::Char('r') => match tab {
+                        ActiveTab::Status | ActiveTab::LiveUsage => {
+                            interfaces = network::list_interfaces().unwrap_or_default();
+                        }
+                        ActiveTab::Wifi => {
+                            wifi_is_error = false;
+                            wifi_status = format!("Rescanning on {interface}...");
+                            let _ = rescan_tx.send(());
+                        }
+                        ActiveTab::MonthlyUsage => {
+                            monthly = widgets::load_monthly_snapshot(&month_key);
+                        }
+                    },
                     KeyCode::Down | KeyCode::Char('j') if tab == ActiveTab::Wifi => {
                         if !networks.is_empty() {
                             let i = wifi_state
@@ -337,124 +381,385 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
                 }
             }
         }
+
+        spinner_tick = spinner_tick.wrapping_add(1);
     }
 
-    // 5. Always restore terminal
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-
+    session.restore()?;
     Ok(action)
 }
 
-/// Renders the Status tab showing the active interface, current speeds, and all interfaces.
-///
-/// # Arguments
-///
-/// * `frame` - Mutable `ratatui` frame to draw into.
-/// * `area` - Layout rectangle allocated for the tab body.
-/// * `interface` - Name of the active Wi-Fi interface.
-/// * `interfaces` - Latest snapshot of network interfaces.
-/// * `rx_speed` - Measured receive rate in bytes per second.
-/// * `tx_speed` - Measured transmit rate in bytes per second.
+/// Renders the top `btop`-style header containing brand, interface badge, tab pills, clock, and rates.
+#[allow(clippy::too_many_arguments)]
+fn render_header(
+    frame: &mut Frame,
+    area: Rect,
+    interface: &str,
+    active_state: &OperationalState,
+    tab: ActiveTab,
+    clock: &str,
+    rx_speed: u64,
+    tx_speed: u64,
+    nh_label: &str,
+    nh_color: ratatui::style::Color,
+) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme::BORDER))
+        .style(theme::surface_style());
+
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let (state_text, state_color) = widgets::state_badge(active_state);
+
+    let left_line = Line::from(vec![
+        Span::raw(" "),
+        Span::styled(
+            format!("avnm v{}", env!("CARGO_PKG_VERSION")),
+            Style::default()
+                .fg(theme::BORDER_FOCUSED)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" │ ", Style::default().fg(theme::BORDER)),
+        Span::styled(interface.to_string(), theme::text_bold_style()),
+        Span::raw(" "),
+        Span::styled(
+            format!("[{state_text}]"),
+            Style::default()
+                .fg(state_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]);
+
+    let mut pill_spans = Vec::with_capacity(ActiveTab::PILLS.len() * 2);
+    for (idx, (key, label)) in ActiveTab::PILLS.iter().enumerate() {
+        if idx > 0 {
+            pill_spans.push(Span::raw(" "));
+        }
+        let style = if idx == tab as usize {
+            theme::tab_active_style()
+        } else {
+            theme::tab_inactive_style()
+        };
+        pill_spans.push(Span::styled(format!(" {key} {label} "), style));
+    }
+    let tabs_line = Line::from(pill_spans);
+
+    let right_line = Line::from(vec![
+        Span::styled(clock.to_string(), theme::muted_style()),
+        Span::raw(" "),
+        Span::styled(
+            format!("↓{}/s", output::format_bytes(rx_speed)),
+            theme::rx_bold_style(),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            format!("↑{}/s", output::format_bytes(tx_speed)),
+            theme::tx_bold_style(),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            format!("[{nh_label}]"),
+            Style::default().fg(nh_color).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+    ]);
+
+    if inner.height >= 2 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Length(1)])
+            .split(inner);
+        let top_cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(24), Constraint::Min(36)])
+            .split(rows[0]);
+
+        frame.render_widget(Paragraph::new(left_line), top_cols[0]);
+        frame.render_widget(
+            Paragraph::new(right_line).alignment(Alignment::Right),
+            top_cols[1],
+        );
+        frame.render_widget(
+            Paragraph::new(tabs_line).alignment(Alignment::Center),
+            rows[1],
+        );
+    } else {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Min(24),
+                Constraint::Length(42),
+                Constraint::Min(38),
+            ])
+            .split(inner);
+        frame.render_widget(Paragraph::new(left_line), cols[0]);
+        frame.render_widget(
+            Paragraph::new(tabs_line).alignment(Alignment::Center),
+            cols[1],
+        );
+        frame.render_widget(
+            Paragraph::new(right_line).alignment(Alignment::Right),
+            cols[2],
+        );
+    }
+}
+
+/// Renders the Status tab as a `btop`-style grid with live graph, active card, and interfaces table.
+#[allow(clippy::too_many_arguments)]
 fn render_status(
     frame: &mut Frame,
     area: Rect,
     interface: &str,
     interfaces: &[network::Interface],
-    rx_speed: u64,
-    tx_speed: u64,
+    rx_vec: &[u64],
+    tx_vec: &[u64],
+    history: &ThroughputHistory,
 ) {
-    let mut lines = vec![
-        format!("Active Wi-Fi Interface: {interface}"),
-        format!(
-            "Current Speed: ↓ {}/s  |  ↑ {}/s",
-            output::format_bytes(rx_speed),
-            output::format_bytes(tx_speed)
-        ),
-        String::new(),
-        "Interfaces:".to_string(),
-    ];
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(48), Constraint::Percentage(52)])
+        .split(area);
 
-    for iface in interfaces {
-        let rx = output::format_bytes(iface.rx_bytes.unwrap_or(0));
-        let tx = output::format_bytes(iface.tx_bytes.unwrap_or(0));
-        lines.push(format!(
-            "  • {:<12} {:?}  (↓ {} | ↑ {})",
-            iface.name, iface.state, rx, tx
-        ));
+    let active_iface = interfaces.iter().find(|i| i.name == interface);
+
+    if rows[0].width >= 74 {
+        let top_cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(58), Constraint::Percentage(42)])
+            .split(rows[0]);
+        render_dual_braille_graph(frame, top_cols[0], rx_vec, tx_vec, history, true);
+        render_active_interface_card(frame, top_cols[1], interface, active_iface);
+    } else {
+        let stacked = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(rows[0]);
+        render_dual_braille_graph(frame, stacked[0], rx_vec, tx_vec, history, true);
+        render_active_interface_card(frame, stacked[1], interface, active_iface);
     }
 
-    let para = Paragraph::new(lines.join("\n")).block(
-        Block::default()
-            .title(" Network Status ")
-            .borders(Borders::ALL),
-    );
-    frame.render_widget(para, area);
+    render_interfaces_table(frame, rows[1], interface, interfaces);
 }
 
-/// Renders the Wi-Fi tab containing the selectable network list and scanner status bar.
-///
-/// # Arguments
-///
-/// * `frame` - Mutable `ratatui` frame to draw into.
-/// * `area` - Layout rectangle allocated for the tab body.
-/// * `networks` - Latest scanned Wi-Fi networks.
-/// * `state` - Mutable list selection state.
-/// * `status` - Status text displayed below the network list.
+/// Renders the metadata card for the currently active Wi-Fi interface.
+fn render_active_interface_card(
+    frame: &mut Frame,
+    area: Rect,
+    interface: &str,
+    active_iface: Option<&network::Interface>,
+) {
+    let lines = match active_iface {
+        Some(iface) => {
+            let (state_text, state_color) = widgets::state_badge(&iface.state);
+            let mac = iface.mac_address.as_deref().unwrap_or("N/A");
+            let mtu = iface
+                .mtu
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| "N/A".to_string());
+            let ipv4 = output::format_ips(&iface.ipv4);
+            let ipv6 = output::format_ips(&iface.ipv6);
+
+            vec![
+                Line::from(vec![
+                    Span::styled(" Name   ", theme::muted_style()),
+                    Span::styled(iface.name.clone(), theme::text_bold_style()),
+                    Span::raw("  "),
+                    Span::styled(
+                        format!("[{state_text}]"),
+                        Style::default()
+                            .fg(state_color)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]),
+                Line::from(vec![
+                    Span::styled(" Kind   ", theme::muted_style()),
+                    Span::styled(widgets::kind_label(&iface.kind), theme::accent_style()),
+                    Span::styled("   MTU ", theme::muted_style()),
+                    Span::styled(mtu, theme::text_style()),
+                ]),
+                Line::from(vec![
+                    Span::styled(" MAC    ", theme::muted_style()),
+                    Span::styled(mac.to_string(), theme::text_style()),
+                ]),
+                Line::from(vec![
+                    Span::styled(" IPv4   ", theme::muted_style()),
+                    Span::styled(ipv4, theme::rx_style()),
+                ]),
+                Line::from(vec![
+                    Span::styled(" IPv6   ", theme::muted_style()),
+                    Span::styled(ipv6, theme::tx_style()),
+                ]),
+                Line::from(vec![
+                    Span::styled(" Total  ", theme::muted_style()),
+                    Span::styled(
+                        format!("↓ {}", output::format_bytes(iface.rx_bytes.unwrap_or(0))),
+                        theme::rx_style(),
+                    ),
+                    Span::styled("  ", theme::muted_style()),
+                    Span::styled(
+                        format!("↑ {}", output::format_bytes(iface.tx_bytes.unwrap_or(0))),
+                        theme::tx_style(),
+                    ),
+                ]),
+            ]
+        }
+        None => vec![
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" Interface ", theme::muted_style()),
+                Span::styled(interface.to_string(), theme::danger_bold_style()),
+                Span::styled(" not found", theme::danger_style()),
+            ]),
+        ],
+    };
+
+    let card = Paragraph::new(lines).block(theme::titled_block("Active Interface", false));
+    frame.render_widget(card, area);
+}
+
+/// Renders the full network interfaces table with alternating row tints and right-aligned byte totals.
+fn render_interfaces_table(
+    frame: &mut Frame,
+    area: Rect,
+    active_name: &str,
+    interfaces: &[network::Interface],
+) {
+    let mut sorted: Vec<&network::Interface> = interfaces.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let rows: Vec<Row> = if sorted.is_empty() {
+        vec![
+            Row::new(vec![
+                Cell::from(Span::styled("-", theme::muted_style())),
+                Cell::from(Span::styled("No interfaces detected", theme::muted_style())),
+                Cell::from(""),
+                Cell::from(""),
+                Cell::from(""),
+                Cell::from(""),
+            ])
+            .style(theme::base_style()),
+        ]
+    } else {
+        sorted
+            .iter()
+            .enumerate()
+            .map(|(idx, iface)| {
+                let (state_text, state_color) = widgets::state_badge(&iface.state);
+                let ipv4 = iface.ipv4.first().map(String::as_str).unwrap_or("—");
+                let is_active = iface.name == active_name;
+                let row_style = if is_active {
+                    Style::default().fg(theme::TEXT).bg(theme::HIGHLIGHT_BG)
+                } else {
+                    theme::zebra_row_style(idx)
+                };
+
+                let name_cell = if is_active {
+                    Cell::from(Span::styled(
+                        format!("▸ {}", iface.name),
+                        theme::text_bold_style(),
+                    ))
+                } else {
+                    Cell::from(Span::styled(
+                        format!("  {}", iface.name),
+                        theme::text_style(),
+                    ))
+                };
+
+                Row::new(vec![
+                    name_cell,
+                    Cell::from(Span::styled(
+                        widgets::kind_label(&iface.kind),
+                        theme::muted_style(),
+                    )),
+                    Cell::from(Span::styled(
+                        format!("[{state_text}]"),
+                        Style::default()
+                            .fg(state_color)
+                            .add_modifier(Modifier::BOLD),
+                    )),
+                    Cell::from(Span::styled(ipv4.to_string(), theme::text_style())),
+                    Cell::from(
+                        Line::from(output::format_bytes(iface.rx_bytes.unwrap_or(0)))
+                            .alignment(Alignment::Right),
+                    )
+                    .style(theme::rx_style()),
+                    Cell::from(
+                        Line::from(output::format_bytes(iface.tx_bytes.unwrap_or(0)))
+                            .alignment(Alignment::Right),
+                    )
+                    .style(theme::tx_style()),
+                ])
+                .style(row_style)
+            })
+            .collect()
+    };
+
+    let header = Row::new(vec![
+        Cell::from("Name"),
+        Cell::from("Kind"),
+        Cell::from("State"),
+        Cell::from("IPv4"),
+        Cell::from(Line::from("RX Total").alignment(Alignment::Right)),
+        Cell::from(Line::from("TX Total").alignment(Alignment::Right)),
+    ])
+    .style(theme::table_header_style());
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(14),
+            Constraint::Length(7),
+            Constraint::Length(8),
+            Constraint::Min(15),
+            Constraint::Length(12),
+            Constraint::Length(12),
+        ],
+    )
+    .header(header)
+    .block(theme::titled_block("All Interfaces", false));
+
+    frame.render_widget(table, area);
+}
+
+/// Renders the Wi-Fi tab containing the selectable network table and scanner status bar.
 fn render_wifi(
     frame: &mut Frame,
     area: Rect,
     networks: &[ScannedNetwork],
-    state: &mut ListState,
+    state: &mut TableState,
     status: &str,
+    is_error: bool,
+    spinner_tick: usize,
 ) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(3)])
+        .constraints([Constraint::Min(4), Constraint::Length(3)])
         .split(area);
 
-    let items: Vec<ListItem> = networks
-        .iter()
-        .map(|n| ListItem::new(format!("{}  ({}% | {})", n.ssid, n.signal, n.security)))
-        .collect();
-
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .title(" Live Wi-Fi Scanner ")
-                .borders(Borders::ALL),
-        )
-        .highlight_style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▸ ");
-    frame.render_stateful_widget(list, chunks[0], state);
-
-    let bar = Paragraph::new(status).block(
-        Block::default()
-            .title(" Scanner Status ")
-            .borders(Borders::ALL),
+    render_wifi_table(
+        frame,
+        chunks[0],
+        "Live Wi-Fi Scanner",
+        networks,
+        state,
+        true,
     );
-    frame.render_widget(bar, chunks[1]);
+
+    render_spinner_status_bar(
+        frame,
+        chunks[1],
+        "Scanner Status",
+        spinner_tick,
+        is_error,
+        status,
+        Some("Enter to connect • r to rescan"),
+    );
 }
 
-/// Renders the Live Usage tab with download/upload sparklines and the per-app bandwidth table.
-///
-/// # Arguments
-///
-/// * `frame` - Mutable `ratatui` frame to draw into.
-/// * `area` - Layout rectangle allocated for the tab body.
-/// * `interface` - Name of the monitored network interface.
-/// * `rx_vec` - Historical receive speed samples in bytes per second.
-/// * `tx_vec` - Historical transmit speed samples in bytes per second.
-/// * `rx_speed` - Latest receive speed in bytes per second.
-/// * `tx_speed` - Latest transmit speed in bytes per second.
-/// * `apps` - Latest per-process bandwidth samples from `nethogs`.
-/// * `has_nethogs` - Whether the `nethogs` executable was detected on `PATH`.
+/// Renders the Live Usage tab with Braille download/upload graphs and the per-app table.
 #[allow(clippy::too_many_arguments)]
 fn render_live_usage(
     frame: &mut Frame,
@@ -462,204 +767,94 @@ fn render_live_usage(
     interface: &str,
     rx_vec: &[u64],
     tx_vec: &[u64],
-    rx_speed: u64,
-    tx_speed: u64,
+    history: &ThroughputHistory,
     apps: &[AppUsage],
     has_nethogs: bool,
 ) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(6)])
+        .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
         .split(area);
 
-    let graphs = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-        .split(chunks[0]);
+    if chunks[0].width >= 78 {
+        let graphs = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(chunks[0]);
 
-    frame.render_widget(
-        Sparkline::default()
-            .block(
-                Block::default()
-                    .title(format!(
-                        " ↓ Download ({}/s) ",
-                        output::format_bytes(rx_speed)
-                    ))
-                    .borders(Borders::ALL),
-            )
-            .data(rx_vec)
-            .style(Style::default().fg(Color::Green)),
-        graphs[0],
-    );
-
-    frame.render_widget(
-        Sparkline::default()
-            .block(
-                Block::default()
-                    .title(format!(" ↑ Upload ({}/s) ", output::format_bytes(tx_speed)))
-                    .borders(Borders::ALL),
-            )
-            .data(tx_vec)
-            .style(Style::default().fg(Color::Cyan)),
-        graphs[1],
-    );
-
-    let rows: Vec<Row> = if apps.is_empty() {
-        vec![Row::new(vec![
-            Cell::from("-"),
-            Cell::from(if has_nethogs {
-                "No active per-app traffic (tip: run with sudo for per-app data)"
-            } else {
-                "nethogs not installed (sudo apt install nethogs)"
-            }),
-            Cell::from("0.0"),
-            Cell::from("0.0"),
-        ])]
-    } else {
-        apps.iter()
-            .map(|a| {
-                Row::new(vec![
-                    Cell::from(a.pid.clone()),
-                    Cell::from(a.name.clone()),
-                    Cell::from(format!("{:.1} KB/s", a.rx_kbps))
-                        .style(Style::default().fg(Color::Green)),
-                    Cell::from(format!("{:.1} KB/s", a.tx_kbps))
-                        .style(Style::default().fg(Color::Cyan)),
-                ])
-            })
-            .collect()
-    };
-
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(8),
-            Constraint::Min(24),
-            Constraint::Length(14),
-            Constraint::Length(14),
-        ],
-    )
-    .header(
-        Row::new(vec!["PID", "Application", "↓ Down", "↑ Up"]).style(
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ),
-    )
-    .block(
-        Block::default()
-            .title(format!(" Active Apps ({interface}) "))
-            .borders(Borders::ALL),
-    );
-    frame.render_widget(table, chunks[1]);
-}
-
-/// Renders the Monthly Usage tab as a horizontal bar chart or an empty-state notice.
-///
-/// # Arguments
-///
-/// * `frame` - Mutable `ratatui` frame to draw into.
-/// * `area` - Layout rectangle allocated for the tab body.
-/// * `month_key` - Month label formatted as `YYYY-MM`.
-/// * `top_apps` - Top applications as `(name, rx_bytes, tx_bytes)` tuples.
-fn render_monthly_usage(
-    frame: &mut Frame,
-    area: Rect,
-    month_key: &str,
-    top_apps: &[(String, u64, u64)],
-) {
-    if top_apps.is_empty() {
-        let empty = Paragraph::new(
-            "No monthly per-app data recorded yet.\nStart the collector with: sudo avnm usage --install-service",
-        )
-        .block(
-            Block::default()
-                .title(format!(" Monthly App Usage ({month_key}) "))
-                .borders(Borders::ALL),
+        render_braille_graph(
+            frame,
+            graphs[0],
+            "↓ Download",
+            rx_vec,
+            history.rx_speed,
+            history.peak_rx,
+            history.session_rx,
+            theme::RX,
+            true,
         );
-        frame.render_widget(empty, area);
-        return;
+        render_braille_graph(
+            frame,
+            graphs[1],
+            "↑ Upload",
+            tx_vec,
+            history.tx_speed,
+            history.peak_tx,
+            history.session_tx,
+            theme::TX,
+            false,
+        );
+    } else {
+        let graphs = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(chunks[0]);
+
+        render_braille_graph(
+            frame,
+            graphs[0],
+            "↓ Download",
+            rx_vec,
+            history.rx_speed,
+            history.peak_rx,
+            history.session_rx,
+            theme::RX,
+            true,
+        );
+        render_braille_graph(
+            frame,
+            graphs[1],
+            "↑ Upload",
+            tx_vec,
+            history.tx_speed,
+            history.peak_tx,
+            history.session_tx,
+            theme::TX,
+            false,
+        );
     }
 
-    let bars: Vec<Bar> = top_apps
-        .iter()
-        .map(|(name, rx, tx)| {
-            let total = rx + tx;
-            Bar::default()
-                .value(total)
-                .label(ratatui::text::Line::from(name.clone()))
-                .text_value(output::format_bytes(total))
-                .style(Style::default().fg(Color::Cyan))
-        })
-        .collect();
+    let title = format!("Active Apps ({interface})");
+    render_active_apps_table(frame, chunks[1], &title, apps, has_nethogs, false);
+}
 
-    let chart = BarChart::default()
-        .block(
-            Block::default()
-                .title(format!(" Monthly App Data Usage ({month_key}) "))
-                .borders(Borders::ALL),
-        )
-        .data(BarGroup::default().bars(&bars))
-        .bar_width(1)
-        .bar_gap(1)
-        .direction(Direction::Horizontal)
-        .value_style(
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        );
-
-    frame.render_widget(chart, area);
+/// Renders the Monthly Usage tab with summary strip and proportional horizontal usage bars.
+fn render_monthly_usage(frame: &mut Frame, area: Rect, month_key: &str, monthly: &MonthlySnapshot) {
+    render_monthly_apps_panel(
+        frame,
+        area,
+        month_key,
+        &monthly.top_apps,
+        monthly.total_bytes,
+        monthly.total_app_count,
+    );
 }
 
 /// Reads cumulative `(rx_bytes, tx_bytes)` counters for a named interface.
-///
-/// # Arguments
-///
-/// * `interface` - Interface name to look up.
-///
-/// # Returns
-///
-/// `(rx_bytes, tx_bytes)` defaulting missing counters, absent interfaces, or listing failures to
-/// `0`.
-///
-/// # Side Effects
-///
-/// Queries `/sys/class/net` via [`network::list_interfaces`].
 fn read_iface_bytes(interface: &str) -> (u64, u64) {
     network::list_interfaces()
         .ok()
         .and_then(|list| list.into_iter().find(|i| i.name == interface))
         .map(|i| (i.rx_bytes.unwrap_or(0), i.tx_bytes.unwrap_or(0)))
         .unwrap_or((0, 0))
-}
-
-/// Loads up to 12 applications with the highest combined usage for the given month.
-///
-/// # Arguments
-///
-/// * `month_key` - Month key formatted as `YYYY-MM` to look up in
-///   [`usage::UsageHistory::monthly_apps`].
-///
-/// # Returns
-///
-/// Up to 12 `(app_name, rx_bytes, tx_bytes)` tuples sorted descending by `rx_bytes + tx_bytes`.
-///
-/// # Side Effects
-///
-/// Reads `/var/lib/avnm/usage.toml` via [`usage::load_usage`].
-fn load_monthly_apps(month_key: &str) -> Vec<(String, u64, u64)> {
-    let history = usage::load_usage();
-    let mut apps: Vec<(String, u64, u64)> = history
-        .monthly_apps
-        .get(month_key)
-        .map(|m| {
-            m.iter()
-                .map(|(name, c)| (name.clone(), c.rx_bytes, c.tx_bytes))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    apps.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
-    apps.into_iter().take(12).collect()
 }

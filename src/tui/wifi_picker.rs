@@ -4,27 +4,25 @@
 
 use std::{io, sync::mpsc, thread, time::Duration};
 
-use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
-    execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
-};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
-    Terminal,
-    backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
+    widgets::TableState,
 };
 
-use crate::backend::linux::nm::{self, ScannedNetwork};
+use crate::{
+    backend::linux::nm::{self, ScannedNetwork},
+    tui::widgets::{
+        self, TerminalSession, render_keybind_bar, render_spinner_status_bar, render_wifi_table,
+    },
+};
 
 /// Launches a live-refreshing Wi-Fi network picker TUI and returns the chosen SSID.
 ///
-/// Spawns a background thread that calls [`nm::live_wifi_scan`] every 3 seconds until the receiver
-/// is dropped. Preserves the highlighted selection on the same SSID across refreshes when it
-/// remains visible. Key bindings: `Up`/`k` and `Down`/`j` move selection; `Enter` confirms the
-/// highlighted SSID; `q`/`Esc` cancels.
+/// Spawns a background thread that calls [`nm::live_wifi_scan`] every 3 seconds (or immediately
+/// when `r` is pressed) until the receiver is dropped. Preserves the highlighted selection on the
+/// same SSID across refreshes when it remains visible. Key bindings: `Up`/`k` and `Down`/`j` move
+/// selection; `Enter` confirms the highlighted SSID; `r` rescans immediately; `q`/`Esc` cancels.
 ///
 /// # Arguments
 ///
@@ -45,37 +43,34 @@ use crate::backend::linux::nm::{self, ScannedNetwork};
 /// Spawns a background thread invoking `nmcli` and switches the terminal into raw mode and
 /// alternate screen until exit.
 pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
-    // Channel for background scan results
+    // Channels for background scan results and manual rescan triggers
     let (tx, rx) = mpsc::channel::<Result<Vec<ScannedNetwork>, String>>();
+    let (rescan_tx, rescan_rx) = mpsc::channel::<()>();
     let iface = interface.to_string();
 
-    // Spawn background thread that rescans every 3 seconds
     thread::spawn(move || {
         loop {
             let result = nm::live_wifi_scan(&iface).map_err(|e| e.to_string());
-            // Stop the thread automatically if the receiver (UI) is dropped
             if tx.send(result).is_err() {
                 break;
             }
-            thread::sleep(Duration::from_secs(3));
+            match rescan_rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
 
-    // Setup terminal raw mode + alternate screen
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut session = TerminalSession::enter()?;
 
     let mut networks: Vec<ScannedNetwork> = Vec::new();
-    let mut state = ListState::default();
+    let mut state = TableState::default();
     let mut status_msg = format!("Scanning on {interface}... (auto-refreshes every 3s)");
+    let mut is_error = false;
+    let mut spinner_tick = 0usize;
     let mut selected_ssid: Option<String> = None;
 
-    //  Main event loop
     loop {
-        // Non-blocking check for fresh scan results
         while let Ok(scan_result) = rx.try_recv() {
             match scan_result {
                 Ok(list) => {
@@ -85,65 +80,64 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
                         .map(|n| n.ssid.clone());
 
                     networks = list;
+                    is_error = false;
 
-                    // Keep the user's highlight on the same SSID if it's still around
                     if networks.is_empty() {
                         state.select(None);
-                        status_msg = "No networks found. Still scanning...".to_string();
+                        status_msg = format!("No networks found on {interface}. Still scanning...");
                     } else {
                         let new_idx = prev_ssid
                             .and_then(|s| networks.iter().position(|n| n.ssid == s))
                             .unwrap_or(0);
                         state.select(Some(new_idx));
-                        status_msg = format!(
-                            "Found {} networks on {interface} | ↑/↓ Move  Enter Connect  q Quit",
-                            networks.len()
-                        );
+                        status_msg = format!("Found {} networks on {interface}", networks.len());
                     }
                 }
                 Err(err) => {
+                    is_error = true;
                     status_msg = format!("Scan error: {err}");
                 }
             }
         }
 
-        // Draw UI
-        terminal.draw(|frame| {
+        session.terminal.draw(|frame| {
+            let area = frame.area();
+            widgets::fill_background(frame, area);
+
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Min(3), Constraint::Length(3)])
-                .split(frame.area());
+                .constraints([
+                    Constraint::Min(4),
+                    Constraint::Length(3),
+                    Constraint::Length(1),
+                ])
+                .split(area);
 
-            let items: Vec<ListItem> = networks
-                .iter()
-                .map(|net| {
-                    let line = format!("{}  ({}% | {})", net.ssid, net.signal, net.security);
-                    ListItem::new(line)
-                })
-                .collect();
+            let title = format!("avnm v{} — Live Wi-Fi Scanner", env!("CARGO_PKG_VERSION"));
+            render_wifi_table(frame, chunks[0], &title, &networks, &mut state, true);
 
-            let list = List::new(items)
-                .block(
-                    Block::default()
-                        .title(" avnm — Live Wi-Fi Scanner ")
-                        .borders(Borders::ALL),
-                )
-                .highlight_style(
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                )
-                .highlight_symbol("▸ ");
+            render_spinner_status_bar(
+                frame,
+                chunks[1],
+                "Scanner Status",
+                spinner_tick,
+                is_error,
+                &status_msg,
+                Some("auto-refresh 3s"),
+            );
 
-            frame.render_stateful_widget(list, chunks[0], &mut state);
-
-            let status = Paragraph::new(status_msg.as_str())
-                .block(Block::default().borders(Borders::ALL).title(" Status "));
-            frame.render_widget(status, chunks[1]);
+            render_keybind_bar(
+                frame,
+                chunks[2],
+                &[
+                    ("↑/↓", "Select"),
+                    ("Enter", "Connect"),
+                    ("r", "Rescan"),
+                    ("q", "Cancel"),
+                ],
+            );
         })?;
 
-        // Poll keyboard input (100ms timeout keeps the loop responsive to background scans)
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Press {
@@ -166,6 +160,11 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
                             state.select(Some(i));
                         }
                     }
+                    KeyCode::Char('r') => {
+                        is_error = false;
+                        status_msg = format!("Rescanning on {interface}...");
+                        let _ = rescan_tx.send(());
+                    }
                     KeyCode::Enter => {
                         if let Some(i) = state.selected() {
                             selected_ssid = networks.get(i).map(|n| n.ssid.clone());
@@ -176,12 +175,10 @@ pub fn pick_wifi_live(interface: &str) -> io::Result<Option<String>> {
                 }
             }
         }
+
+        spinner_tick = spinner_tick.wrapping_add(1);
     }
 
-    // Always restore the terminal before returning
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-
+    session.restore()?;
     Ok(selected_ssid)
 }
