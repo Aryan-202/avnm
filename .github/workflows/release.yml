@@ -22,6 +22,11 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
+      - name: Publish to crates.io
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
       - name: Package tarball + checksum
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -47,7 +52,14 @@ jobs:
           cd apt-repo
           dpkg-scanpackages --multiversion pool/ > dists/stable/main/binary-amd64/Packages
           gzip -k -f dists/stable/main/binary-amd64/Packages
-          apt-ftparchive release dists/stable > dists/stable/Release
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="avnm" \
+            -o APT::FTPArchive::Release::Label="avnm" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release dists/stable > dists/stable/Release
 
       - name: Deploy APT repo to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
