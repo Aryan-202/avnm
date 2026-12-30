@@ -6,6 +6,37 @@ The format follows Keep a Changelog, and this project adheres to Semantic Versio
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
+### Added
+
+- Shared dark TUI theme (`src/tui/theme.rs`) and reusable widgets (`src/tui/widgets.rs`), including:
+  - RAII `TerminalSession` with panic-hook cleanup.
+  - High-resolution Braille throughput graphs (`Canvas` with `Marker::Braille`), retaining 120 one-second samples with current rate, peak rate, and session total (`Σ`) legends.
+  - Inline Wi-Fi signal strength bar meters, normalized security badges (`[WPA3]`, `[WPA2]`, `[WPA]`, `[WEP]`, `[Open]`), and rotating Braille scan spinner.
+  - Monthly usage summary strip and proportional horizontal usage bars with aligned byte totals and percentage share.
+  - Shared single-line keybind footer and `nethogs` availability badge (`ON` / `SUDO` / `OFF`).
+- Hardware-free, root-free integration test suite `tests/tui_tests.rs` covering signal parsing/thresholds, bar rendering, security badges, percentage share math, throughput history tracking, graph scaling/windowing, spinner cycling, status badges, and truncation.
+- Manual refresh key binding (`r`) across dashboard tabs and standalone Wi-Fi picker / monthly usage views.
+
+### Changed
+
+- Redesigned all four TUI views (`dashboard.rs`, `wifi_picker.rs`, `usage_dashboard.rs`, `monthly_usage.rs`) with rounded borders, responsive `80x24` layouts, alternating row shading, and unified styling.
+- Updated `docs/tui.md` for the new layout, widgets, and key bindings.
+- CI release workflow now auto-publishes to crates.io and fixes APT `Release` headers (`8dbcaa8`).
+
+### Fixed
+
+- Updated outdated `sudo avnm usage-daemon` empty-state notice in `src/tui/monthly_usage.rs` to `sudo avnm usage --install-service`.
+
+## [0.1.2] - 2026-12-29
+
+### Added
+
+- Release CI workflow for building `.deb` packages and publishing an APT repository on GitHub Pages (`f3b7fd7`).
+
+## [0.1.1] - 2026-12-28
+
 ### Added
 
 - Documentation suite under `docs/` (`README.md`, `installation.md`, `commands.md`, `tui.md`, `architecture.md`, `storage-and-daemon.md`, `testing.md`, `troubleshooting.md`).
@@ -19,8 +50,6 @@ The format follows Keep a Changelog, and this project adheres to Semantic Versio
 - Formatted codebase with `cargo fmt` (commit `c8f516c`) and expanded module/function doc comments (commit `465eb3f`).
 
 ## [0.1.0] - 2026-12-28
-
-Current package version declared in `Cargo.toml`.
 
 ### Added
 

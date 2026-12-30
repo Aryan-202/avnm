@@ -10,7 +10,7 @@ Global flags are defined on the top-level `Cli` struct in `src/cli/args.rs` (wit
 | --- | --- | --- | --- |
 | `--verbose` | `-v` | `false` | Accepted globally across subcommands. **Note:** `src/main.rs` does not currently forward `cli.verbose` to command handlers, so enabling it does not yet change output. |
 | `--help` | `-h` | N/A | Print help information for `avnm` or a subcommand. |
-| `--version` | `-V` | N/A | Print the crate version (`0.1.0`) from `Cargo.toml`. |
+| `--version` | `-V` | N/A | Print the crate version (`0.1.3`) from `Cargo.toml`. |
 
 ## Command Overview
 

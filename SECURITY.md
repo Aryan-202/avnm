@@ -6,8 +6,8 @@ Versions currently supported with security updates (matching `Cargo.toml`):
 
 | Version | Supported |
 | --- | --- |
-| `0.1.1` | Yes |
-| `< 0.1.1` | No |
+| `0.1.3` | Yes |
+| `< 0.1.3` | No |
 
 ## Reporting a Vulnerability
 
