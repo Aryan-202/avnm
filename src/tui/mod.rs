@@ -8,11 +8,11 @@
 pub mod dashboard;
 /// Horizontal bar chart TUI displaying monthly per-application data usage.
 pub mod monthly_usage;
-/// Shared `btop`-inspired dark color palette and styling helpers.
+/// Shared dark color palette and styling helpers.
 pub mod theme;
 /// Live download/upload Braille graphs and per-application bandwidth table TUI.
 pub mod usage_dashboard;
-/// Reusable `btop`-style widgets, terminal guard, and pure formatting helpers.
+/// Reusable styled widgets, terminal guard, and pure formatting helpers.
 pub mod widgets;
 /// Interactive live Wi-Fi network scanner and selector TUI.
 pub mod wifi_picker;

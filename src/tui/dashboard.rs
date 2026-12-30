@@ -389,7 +389,7 @@ pub fn run_dashboard(interface: &str) -> io::Result<DashboardAction> {
     Ok(action)
 }
 
-/// Renders the top `btop`-style header containing brand, interface badge, tab pills, clock, and rates.
+/// Renders the top header containing brand, interface badge, tab pills, clock, and rates.
 #[allow(clippy::too_many_arguments)]
 fn render_header(
     frame: &mut Frame,
@@ -507,7 +507,7 @@ fn render_header(
     }
 }
 
-/// Renders the Status tab as a `btop`-style grid with live graph, active card, and interfaces table.
+/// Renders the Status tab as an overview grid with live graph, active card, and interfaces table.
 #[allow(clippy::too_many_arguments)]
 fn render_status(
     frame: &mut Frame,

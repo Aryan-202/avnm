@@ -1,11 +1,11 @@
 # Terminal User Interfaces (TUI)
 
-All interactive TUIs live under `src/tui/` and are built with `ratatui` and `crossterm`. They share a unified, dark, high-density **`btop`-inspired** design system powered by `src/tui/theme.rs` and `src/tui/widgets.rs`.
+All interactive TUIs live under `src/tui/` and are built with `ratatui` and `crossterm`. They share a unified, dark, high-density design system powered by `src/tui/theme.rs` and `src/tui/widgets.rs`.
 
 ## Shared Visual System (`src/tui/theme.rs` & `src/tui/widgets.rs`)
 
 - **Color Palette**: Deep dark background (`#101218`), elevated surface tint (`#181c24`), muted slate inactive borders (`#3a4256`), bright cyan focused borders (`#50dcf0`), emerald green RX / good signal / `UP` badges (`#46d78c`), sky cyan TX / moderate signal (`#50c3ff`), soft purple accents (`#b482ff`), and coral red weak signal / errors / `Open` / `DOWN` badges (`#f55f6e`).
-- **Borders & Geometry**: Rounded borders (`BorderType::Rounded`) on all panels with inline `btop`-style titles, responsive layouts down to `80x24`, alternating row shading, and compact single-line keybind footers.
+- **Borders & Geometry**: Rounded borders (`BorderType::Rounded`) on all panels with inline titles, responsive layouts down to `80x24`, alternating row shading, and compact single-line keybind footers.
 - **High-Resolution Braille Graphs**: Uses `ratatui::widgets::Canvas` with `Marker::Braille` retaining `HISTORY_LEN = 120` one-second samples. Tracks and displays current rate, peak rate, and session total (`Σ`) directly in panel borders (automatically placing peak/total on the bottom border when narrow).
 - **Signal Meters & Security Badges**: Wi-Fi signal strength (`0–100%`) renders as inline `█`/`░` bar meters colored by threshold (`>= 70%` green, `40–69%` sky cyan, `< 40%` coral red), paired with normalized security badges (`[WPA3]`, `[WPA2]`, `[WPA]`, `[WEP]`, `[Open]`).
 - **Proportional Usage Bars**: Monthly per-app views show a summary strip above up to 12 horizontal colored bars with aligned right-hand byte totals (`output::format_bytes`) and percentage share of the month's total.
@@ -15,11 +15,11 @@ All interactive TUIs live under `src/tui/` and are built with `ratatui` and `cro
 
 ### 1. Main Tabbed Dashboard (`src/tui/dashboard.rs`)
 
-Launched by running bare `avnm`. Features a `btop`-style header (brand + version, active interface and `UP`/`DOWN` badge, tab pills `[1 Status] [2 Wi-Fi] [3 Live] [4 Monthly]`, live `HH:MM:SS` clock, live `↓`/`↑` speeds, and `nethogs` status badge), an active body area, and a single-line keybind footer. On terminals narrower than 112 columns, the header automatically wraps tabs onto a second inner row so nothing clips at `80x24`.
+Launched by running bare `avnm`. Features a compact header (brand + version, active interface and `UP`/`DOWN` badge, tab pills `[1 Status] [2 Wi-Fi] [3 Live] [4 Monthly]`, live `HH:MM:SS` clock, live `↓`/`↑` speeds, and `nethogs` status badge), an active body area, and a single-line keybind footer. On terminals narrower than 112 columns, the header automatically wraps tabs onto a second inner row so nothing clips at `80x24`.
 
 | Tab Index | Title | Contents |
 | --- | --- | --- |
-| `1` | `Status` | `btop` overview grid: overlaid RX/TX live Braille graph (top-left), Active Interface card with kind, state badge, MAC, MTU, IPv4, IPv6, and totals (top-right), and All Interfaces table with alternating rows and right-aligned byte totals (bottom). |
+| `1` | `Status` | Overview grid: overlaid RX/TX live Braille graph (top-left), Active Interface card with kind, state badge, MAC, MTU, IPv4, IPv6, and totals (top-right), and All Interfaces table with alternating rows and right-aligned byte totals (bottom). |
 | `2` | `Wi-Fi` | Full-height table with inline signal bar, `%`, SSID, and security badge, plus a status strip showing a rotating Braille spinner (`⠋`–`⠏`), network count, and scan errors. Preserves selection on the same SSID across refreshes. |
 | `3` | `Live Usage` | Split download (green) and upload (cyan) Braille graphs (side-by-side when wide, stacked when narrow) above the Active Apps table (`PID`, `Application`, `↓ Down`, `↑ Up`, inline `Share` bar). |
 | `4` | `Monthly Usage` | Monthly summary strip (`YYYY-MM`, total bytes, total app count, top consumer) above proportional horizontal bars for up to the top 12 apps sorted descending by `rx_bytes + tx_bytes`, with right-aligned byte totals and `%` share. |

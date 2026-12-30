@@ -1,4 +1,4 @@
-//! Reusable `btop`-style widgets and pure formatting helpers shared by all `avnm` TUIs.
+//! Reusable styled widgets and pure formatting helpers shared by all `avnm` TUIs.
 //!
 //! Exports terminal lifecycle management ([`TerminalSession`]), Braille throughput graphs,
 //! Wi-Fi signal meters, security badges, monthly usage horizontal bars, keybind footers, and
@@ -132,7 +132,7 @@ pub fn is_root() -> bool {
         .unwrap_or(false)
 }
 
-/// Fills `area` with the dark `btop` base background color.
+/// Fills `area` with the dark base background color.
 pub fn fill_background(frame: &mut Frame, area: Rect) {
     frame.render_widget(Block::default().style(theme::base_style()), area);
 }
@@ -384,7 +384,7 @@ pub fn window_samples(samples: &[u64], max_points: usize) -> &[u64] {
     }
 }
 
-/// Renders a single high-resolution Braille throughput graph inside a rounded `btop` block.
+/// Renders a single high-resolution Braille throughput graph inside a rounded block.
 ///
 /// The inline border title displays the label, current rate, peak rate, and session total.
 #[allow(clippy::too_many_arguments)]
@@ -491,7 +491,7 @@ pub fn render_braille_graph(
     frame.render_widget(canvas, area);
 }
 
-/// Renders an overlaid RX (green) + TX (cyan) Braille graph inside a rounded `btop` block.
+/// Renders an overlaid RX (green) + TX (cyan) Braille graph inside a rounded block.
 #[allow(clippy::too_many_arguments)]
 pub fn render_dual_braille_graph(
     frame: &mut Frame,

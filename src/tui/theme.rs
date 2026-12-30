@@ -1,4 +1,4 @@
-//! Shared `btop`-inspired dark color palette and styling helpers for `avnm` TUIs.
+//! Shared dark color palette and styling helpers for `avnm` TUIs.
 //!
 //! Exports color constants and reusable `ratatui` [`Style`] and [`Block`] constructors used
 //! across the dashboard and standalone TUI views.
@@ -140,7 +140,7 @@ pub fn zebra_row_style(index: usize) -> Style {
     }
 }
 
-/// Builds a rounded `btop`-style [`Block`] with a styled [`Line`] title.
+/// Builds a rounded [`Block`] with a styled [`Line`] title.
 ///
 /// # Arguments
 ///
@@ -156,7 +156,7 @@ pub fn panel_block<'a>(title: Line<'a>, focused: bool) -> Block<'a> {
         .style(base_style())
 }
 
-/// Builds a rounded `btop`-style [`Block`] from a plain title string.
+/// Builds a rounded [`Block`] from a plain title string.
 ///
 /// # Arguments
 ///
